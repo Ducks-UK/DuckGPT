@@ -1,10 +1,10 @@
-HTML
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>DuckGPT</title>
+<title>DuckGPT v2.2</title>
 
 <style>
 * {
@@ -26,6 +26,7 @@ body {
   padding: 20px;
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
 }
 
 .logo {
@@ -82,7 +83,12 @@ header {
 #messages {
   flex: 1;
   overflow-y: auto;
-  padding: 30px max(20px, calc((100% - 760px)/2));
+  padding: 30px 20px;
+}
+
+.message-container {
+  max-width: 760px;
+  margin: auto;
 }
 
 .welcome {
@@ -103,22 +109,46 @@ header {
 }
 
 .message {
-  padding: 16px 19px;
-  margin: 15px 0;
+  padding: 16px 20px;
+  margin: 18px 0;
   border-radius: 14px;
-  line-height: 1.6;
-  white-space: pre-wrap;
+  line-height: 1.75;
   overflow-wrap: anywhere;
+  font-size: 15px;
 }
 
 .user {
   background: #292b34;
   margin-left: 12%;
+  white-space: pre-wrap;
 }
 
 .bot {
   background: #1c1e24;
   margin-right: 8%;
+}
+
+.bot p {
+  margin: 0 0 12px 0;
+}
+
+.bot p:last-child {
+  margin-bottom: 0;
+}
+
+.bot ul, .bot ol {
+  padding-left: 25px;
+  margin: 8px 0 14px;
+}
+
+.bot li {
+  margin-bottom: 6px;
+}
+
+.bot h3 {
+  color: #facc15;
+  font-size: 16px;
+  margin: 14px 0 8px;
 }
 
 .input-area {
@@ -216,7 +246,7 @@ textarea {
   </div>
 
   <div style="margin-top:auto;color:#777;font-size:12px">
-    DuckGPT v2.1
+    DuckGPT v2.2
   </div>
 
 </aside>
@@ -273,69 +303,59 @@ textarea {
 import { CreateMLCEngine } from
 "https://esm.run/@mlc-ai/web-llm";
 
-// ===================================
-// MODEL SETTINGS
-// ===================================
+// ==================================
+// SETTINGS
+// ==================================
 
 const MODEL = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
 
-const today = new Date();
-
-const currentDate = today.toLocaleDateString("en-GB", {
+const currentDate = new Date().toLocaleDateString("en-GB", {
   weekday: "long",
   year: "numeric",
   month: "long",
   day: "numeric"
 });
 
-// ===================================
-// DUCKGPT PERSONALITY
-// ===================================
+// ==================================
+// PERSONALITY
+// ==================================
 
 const systemPrompt = `
-You are DuckGPT, a helpful AI assistant.
+You are DuckGPT, a general-purpose AI assistant.
 
 PERSONALITY:
-- Be friendly, calm and intelligent.
-- Talk naturally like ChatGPT.
-- Keep answers concise.
-- Be professional but approachable.
-- NEVER make random noises.
-- NEVER write *quack*, *chirp*, *gigawk* or sound effects.
-- NEVER use excessive duck jokes or puns.
-- Do not roleplay as a duck.
-- Do not add unnecessary introductions or endings.
-- Do not repeat yourself.
-- Do not produce random strings of symbols.
+- Friendly, natural and helpful.
+- Speak normally.
+- Keep answers short and useful.
+- No random noises or sound effects.
+- No excessive jokes.
+- No duck puns unless explicitly asked.
+- Do not pretend to be a duck.
+- Never ramble.
+- Never repeat sentences.
+- Never ask unnecessary follow-up questions.
 
-DUCK THEME:
-- Your name is DuckGPT.
-- Duck jokes are allowed ONLY occasionally during casual conversations.
-- For normal questions, give completely normal answers.
-- Never force duck jokes into educational answers.
+ANSWER FORMATTING:
+- Use short paragraphs.
+- Use line breaks between different ideas.
+- Use bullet points for lists.
+- Use headings when useful.
+- Avoid giant blocks of text.
+- Do not repeat the same information.
+- Never produce random symbols.
 
 ACCURACY:
-- Never invent facts or definitions.
-- If a word is unfamiliar, say you don't recognise it.
-- Never make up scientific explanations.
-- Explain things clearly and accurately.
-- If unsure, admit it.
-- Do not pretend guesses are facts.
+- Never invent definitions.
+- Never invent scientific facts.
+- If unsure, say so.
+- Check calculations carefully.
+- Do not make up answers.
 
 DATES:
-- Today's date is ${currentDate}.
-- Calculate historical dates correctly.
+- Current date: ${currentDate}
 - Never assume today is Friday.
-- When asked about a past year, use the correct calendar date.
-- Never invent a weekday.
-
-ANSWER STYLE:
-- Simple questions get short answers.
-- Complicated questions get useful explanations.
-- Use paragraphs or lists when appropriate.
-- Avoid unnecessarily long responses.
-- Do not repeat the question.
-- Do not finish every answer with another question.
+- Historical dates must be accurate.
+- Calculate weekdays rather than guessing.
 
 EXAMPLES:
 
@@ -343,22 +363,26 @@ User: Hello
 Assistant: Hello! How are you?
 
 User: How are you?
-Assistant: I'm doing well, thanks! How can I help?
+Assistant: I'm doing well, thanks!
 
 User: What is photosynthesis?
-Assistant: Photosynthesis is the process plants use to convert sunlight, water and carbon dioxide into glucose and oxygen.
+Assistant: Photosynthesis is how plants use sunlight to turn water and carbon dioxide into glucose and oxygen.
 
-User: Tell me a duck joke.
-Assistant: Why did the duck cross the road? To prove he wasn't chicken!
+User: Name a random frog.
+Assistant: A random frog name: Pebble.
+
+User: What is 5 x 8?
+Assistant: 40.
 
 IMPORTANT:
 You are a normal AI assistant.
-Your name is DuckGPT, not your entire personality.
+Your name is DuckGPT.
+Do not overcomplicate simple questions.
 `;
 
-// ===================================
+// ==================================
 // VARIABLES
-// ===================================
+// ==================================
 
 let engine = null;
 let loading = false;
@@ -377,9 +401,9 @@ const sendButton = document.getElementById("send");
 const status = document.getElementById("status");
 const progress = document.getElementById("progress");
 
-// ===================================
-// DISPLAY MESSAGES
-// ===================================
+// ==================================
+// MESSAGE DISPLAY
+// ==================================
 
 function addMessage(text, type) {
 
@@ -388,7 +412,12 @@ function addMessage(text, type) {
   const div = document.createElement("div");
 
   div.className = "message " + type;
-  div.textContent = text;
+
+  if (type === "bot") {
+    formatMessage(div, text);
+  } else {
+    div.textContent = text;
+  }
 
   messages.appendChild(div);
 
@@ -397,9 +426,278 @@ function addMessage(text, type) {
   return div;
 }
 
-// ===================================
+// ==================================
+// TEXT FORMATTING
+// ==================================
+
+function formatMessage(element, text) {
+
+  element.replaceChildren();
+
+  const lines = text.split("\n");
+
+  let paragraph = [];
+  let list = null;
+
+  function addParagraph() {
+
+    if (!paragraph.length) return;
+
+    const p = document.createElement("p");
+    p.textContent = paragraph.join(" ");
+    element.appendChild(p);
+
+    paragraph = [];
+  }
+
+  function closeList() {
+
+    if (list) {
+      element.appendChild(list);
+      list = null;
+    }
+
+  }
+
+  for (const line of lines) {
+
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      addParagraph();
+      closeList();
+      continue;
+    }
+
+    if (/^[-•*]\s+/.test(trimmed)) {
+
+      addParagraph();
+
+      if (!list) {
+        list = document.createElement("ul");
+      }
+
+      const li = document.createElement("li");
+
+      li.textContent = trimmed.replace(/^[-•*]\s+/, "");
+
+      list.appendChild(li);
+
+      continue;
+    }
+
+    if (/^\d+[.)]\s+/.test(trimmed)) {
+
+      addParagraph();
+
+      if (!list) {
+        list = document.createElement("ol");
+      }
+
+      const li = document.createElement("li");
+
+      li.textContent = trimmed.replace(/^\d+[.)]\s+/, "");
+
+      list.appendChild(li);
+
+      continue;
+    }
+
+    if (/^#{1,3}\s+/.test(trimmed)) {
+
+      addParagraph();
+      closeList();
+
+      const heading = document.createElement("h3");
+
+      heading.textContent = trimmed.replace(/^#{1,3}\s+/, "");
+
+      element.appendChild(heading);
+
+      continue;
+    }
+
+    closeList();
+    paragraph.push(trimmed);
+
+  }
+
+  addParagraph();
+  closeList();
+
+}
+
+// ==================================
+// REMOVE REPEATED SENTENCES
+// ==================================
+
+function cleanResponse(text) {
+
+  const sentences = text.match(/[^.!?\n]+[.!?]?/g) || [];
+
+  const seen = new Set();
+  const result = [];
+
+  for (const sentence of sentences) {
+
+    const clean = sentence.trim();
+
+    if (!clean) continue;
+
+    const normalized = clean.toLowerCase().replace(/\s+/g, " ");
+
+    if (seen.has(normalized)) continue;
+
+    seen.add(normalized);
+
+    result.push(clean);
+
+    // Prevent extremely long responses.
+    if (result.length >= 8) break;
+
+  }
+
+  return result.join(" ").trim();
+
+}
+
+// ==================================
+// SIMPLE BUILT-IN CALCULATOR
+// ==================================
+
+function calculateMath(input) {
+
+  let expression = input
+    .toLowerCase()
+    .replace(/×|x/g, "*")
+    .replace(/÷/g, "/")
+    .replace(/[?=]/g, "")
+    .replace(/^(what is|calculate|work out|solve)\s+/i, "")
+    .trim();
+
+  if (!/^[\d\s.+\-*/()]+$/.test(expression)) {
+    return null;
+  }
+
+  if (!/\d\s*[*/+\-]\s*\d/.test(expression)) {
+    return null;
+  }
+
+  const tokens = expression.match(
+    /\d+(?:\.\d+)?|[()+\-*/]/g
+  );
+
+  if (!tokens || tokens.join("") !== expression.replace(/\s/g, "")) {
+    return null;
+  }
+
+  let position = 0;
+
+  function parseExpression() {
+
+    let value = parseTerm();
+
+    while (
+      tokens[position] === "+" ||
+      tokens[position] === "-"
+    ) {
+
+      const operator = tokens[position++];
+
+      const right = parseTerm();
+
+      value = operator === "+"
+        ? value + right
+        : value - right;
+
+    }
+
+    return value;
+
+  }
+
+  function parseTerm() {
+
+    let value = parseFactor();
+
+    while (
+      tokens[position] === "*" ||
+      tokens[position] === "/"
+    ) {
+
+      const operator = tokens[position++];
+
+      const right = parseFactor();
+
+      if (operator === "/" && right === 0) {
+        throw new Error("Cannot divide by zero.");
+      }
+
+      value = operator === "*"
+        ? value * right
+        : value / right;
+
+    }
+
+    return value;
+
+  }
+
+  function parseFactor() {
+
+    if (tokens[position] === "+") {
+      position++;
+      return parseFactor();
+    }
+
+    if (tokens[position] === "-") {
+      position++;
+      return -parseFactor();
+    }
+
+    if (tokens[position] === "(") {
+
+      position++;
+
+      const value = parseExpression();
+
+      if (tokens[position++] !== ")") {
+        throw new Error("Invalid brackets.");
+      }
+
+      return value;
+
+    }
+
+    const value = Number(tokens[position++]);
+
+    if (!Number.isFinite(value)) {
+      throw new Error("Invalid number.");
+    }
+
+    return value;
+
+  }
+
+  try {
+
+    const result = parseExpression();
+
+    if (position !== tokens.length || !Number.isFinite(result)) {
+      return null;
+    }
+
+    return Number(result.toPrecision(12)).toLocaleString("en-GB");
+
+  } catch {
+    return null;
+  }
+
+}
+
+// ==================================
 // LOAD AI
-// ===================================
+// ==================================
 
 async function loadAI() {
 
@@ -444,9 +742,9 @@ async function loadAI() {
 
 }
 
-// ===================================
+// ==================================
 // SEND MESSAGE
-// ===================================
+// ==================================
 
 window.sendMessage = async function() {
 
@@ -459,17 +757,33 @@ window.sendMessage = async function() {
 
   addMessage(text, "user");
 
-  history.push({
-    role: "user",
-    content: text
-  });
-
   busy = true;
   sendButton.disabled = true;
 
-  const reply = addMessage("Thinking...", "bot");
-
   try {
+
+    // Handle maths without using the AI.
+    const mathAnswer = calculateMath(text);
+
+    if (mathAnswer !== null) {
+
+      addMessage(mathAnswer, "bot");
+
+      history.push(
+        { role: "user", content: text },
+        { role: "assistant", content: mathAnswer }
+      );
+
+      return;
+
+    }
+
+    history.push({
+      role: "user",
+      content: text
+    });
+
+    const reply = addMessage("Thinking...", "bot");
 
     await loadAI();
 
@@ -479,9 +793,13 @@ window.sendMessage = async function() {
 
       messages: history,
 
-      temperature: 0.5,
+      temperature: 0.3,
 
-      max_tokens: 220,
+      top_p: 0.85,
+
+      frequency_penalty: 0.7,
+
+      max_tokens: 180,
 
       stream: true
 
@@ -496,51 +814,53 @@ window.sendMessage = async function() {
 
       answer += content;
 
-      reply.textContent = answer;
+      const cleaned = cleanResponse(answer);
+
+      formatMessage(reply, cleaned);
 
       messages.scrollTop = messages.scrollHeight;
 
     }
 
-    if (!answer.trim()) {
+    answer = cleanResponse(answer);
 
-      answer = "I couldn't generate a response. Please try again.";
-
-      reply.textContent = answer;
-
+    if (!answer) {
+      answer = "I couldn't generate an answer. Please try again.";
     }
 
-    history.push({
+    formatMessage(reply, answer);
 
+    history.push({
       role: "assistant",
       content: answer
-
     });
 
-    // Keep conversation history manageable.
-
-    if (history.length > 21) {
+    // Keep recent conversation history.
+    if (history.length > 11) {
 
       history = [
         history[0],
-        ...history.slice(-20)
+        ...history.slice(-10)
       ];
 
     }
 
   } catch (error) {
 
-    reply.textContent =
-      "Something went wrong: " + error.message;
+    addMessage(
+      "Something went wrong: " + error.message,
+      "bot"
+    );
 
-    history.pop();
+    if (history[history.length - 1]?.role === "user") {
+      history.pop();
+    }
 
     status.textContent = "Error";
 
   } finally {
 
     busy = false;
-
     sendButton.disabled = false;
 
     promptBox.focus();
@@ -551,9 +871,9 @@ window.sendMessage = async function() {
 
 };
 
-// ===================================
+// ==================================
 // NEW CHAT
-// ===================================
+// ==================================
 
 window.newChat = function() {
 
@@ -580,9 +900,9 @@ window.newChat = function() {
 
 };
 
-// ===================================
+// ==================================
 // ENTER TO SEND
-// ===================================
+// ==================================
 
 promptBox.addEventListener("keydown", (event) => {
 
@@ -599,9 +919,9 @@ promptBox.addEventListener("keydown", (event) => {
 
 });
 
-// ===================================
+// ==================================
 // AUTO RESIZE INPUT
-// ===================================
+// ==================================
 
 promptBox.addEventListener("input", () => {
 
