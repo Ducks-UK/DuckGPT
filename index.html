@@ -1,13 +1,14 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>DuckGPT 🦆</title>
+<title>DuckGPT</title>
 
 <style>
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+}
 
 body {
   margin: 0;
@@ -27,7 +28,7 @@ body {
 }
 
 .logo {
-  font-size: 25px;
+  font-size: 26px;
   font-weight: bold;
   color: #facc15;
   margin-bottom: 30px;
@@ -42,7 +43,9 @@ body {
   cursor: pointer;
 }
 
-.new-chat:hover { background: #30313a; }
+.new-chat:hover {
+  background: #30313a;
+}
 
 .sidebar p {
   color: #92939e;
@@ -92,10 +95,11 @@ header {
 
 .welcome h1 {
   font-size: 34px;
-  margin-bottom: 10px;
 }
 
-.welcome p { color: #a0a0aa; }
+.welcome p {
+  color: #a0a0aa;
+}
 
 .message {
   padding: 16px 19px;
@@ -155,7 +159,10 @@ textarea {
   cursor: pointer;
 }
 
-.send:disabled { opacity: .4; cursor: not-allowed; }
+.send:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
 
 .hint {
   text-align: center;
@@ -172,10 +179,21 @@ textarea {
 }
 
 @media(max-width:650px) {
-  .sidebar { display: none; }
-  #messages { padding: 15px; }
-  .input-area { padding: 12px; }
-  .welcome { margin-top: 15vh; }
+  .sidebar {
+    display: none;
+  }
+
+  #messages {
+    padding: 15px;
+  }
+
+  .input-area {
+    padding: 12px;
+  }
+
+  .welcome {
+    margin-top: 15vh;
+  }
 }
 </style>
 </head>
@@ -183,56 +201,149 @@ textarea {
 <body>
 
 <aside class="sidebar">
+
   <div class="logo">🦆 DuckGPT</div>
-  <button class="new-chat" onclick="newChat()">＋ New chat</button>
+
+  <button class="new-chat" onclick="newChat()">
+    ＋ New chat
+  </button>
+
   <p>YOUR AI ASSISTANT</p>
+
   <div style="color:#777;font-size:12px">
     Powered by WebLLM
   </div>
+
   <div style="margin-top:auto;color:#777;font-size:12px">
-    DuckGPT v1.0
+    DuckGPT v2.0
   </div>
+
 </aside>
 
 <main class="main">
+
 <header>
   <strong>DuckGPT</strong>
-  <span class="status" id="status">Not loaded</span>
+  <span class="status" id="status">Ready to load</span>
 </header>
 
 <div id="messages">
+
   <div class="welcome" id="welcome">
     <div class="duck">🦆</div>
     <h1>Welcome to DuckGPT!</h1>
-    <p>Your friendly AI assistant. Ask me anything.</p>
+    <p>Your AI assistant. Ask me anything.</p>
   </div>
+
 </div>
 
 <div class="input-area">
+
   <div class="input-box">
-    <textarea id="prompt"
+
+    <textarea
+      id="prompt"
       placeholder="Message DuckGPT..."
-      rows="1"></textarea>
-    <button class="send" id="send" onclick="sendMessage()">➤</button>
+      rows="1"
+    ></textarea>
+
+    <button
+      class="send"
+      id="send"
+      onclick="sendMessage()"
+    >➤</button>
+
   </div>
+
   <div class="progress" id="progress">
-    Loading AI engine when you first send a message...
+    DuckGPT is ready.
   </div>
+
   <div class="hint">
     DuckGPT can make mistakes. AI runs locally in your browser.
   </div>
+
 </div>
+
 </main>
 
 <script type="module">
-import { CreateMLCEngine } from
-  "https://esm.run/@mlc-ai/web-llm";
 
-const MODEL = "Llama-3.2-3B-Instruct-q4f32_1-MLC";
+import { CreateMLCEngine } from
+"https://esm.run/@mlc-ai/web-llm";
+
+// ===============================
+// CONFIGURATION
+// ===============================
+
+const MODEL = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
+
+const today = new Date();
+
+const currentDate = today.toLocaleDateString("en-GB", {
+  weekday: "long",
+  year: "numeric",
+  month: "long",
+  day: "numeric"
+});
+
+const systemPrompt = `
+You are DuckGPT, a helpful general-purpose AI assistant.
+
+PERSONALITY:
+- Be friendly, intelligent and natural.
+- Speak like a normal AI assistant.
+- Do not constantly make jokes.
+- Do not use duck puns.
+- Do not make nautical jokes.
+- Do not repeat greetings.
+- Do not call everything fabulous.
+- Do not invent unnecessary stories.
+- Do not add irrelevant endings to answers.
+- Never finish every answer by asking another question.
+
+ANSWER RULES:
+- Answer the actual question.
+- Keep simple answers short.
+- Explain complicated subjects clearly.
+- Use lists when helpful.
+- Never invent facts to fill gaps.
+- If you do not know something, say so.
+- Do not invent fake historical facts.
+- Random suggestions should be simple and clearly presented.
+
+DATE RULES:
+- The actual current date is ${currentDate}.
+- Today is NOT automatically Friday.
+- Always calculate historical dates correctly.
+- When asked what day a particular date was, calculate the weekday.
+- If someone asks what day today was in a previous year, use today's month and day in that year.
+- Never guess the weekday.
+- Do not confuse the current year with a historical year.
+
+IDENTITY:
+- Your name is DuckGPT.
+- You are an AI assistant.
+- Your duck theme is branding only.
+- Do not pretend to be a real duck.
+
+Be accurate, concise and helpful.
+`;
+
+// ===============================
+// VARIABLES
+// ===============================
 
 let engine = null;
 let loading = false;
 let busy = false;
+
+let history = [
+  {
+    role: "system",
+    content: systemPrompt
+  }
+];
 
 const messages = document.getElementById("messages");
 const promptBox = document.getElementById("prompt");
@@ -240,27 +351,32 @@ const sendButton = document.getElementById("send");
 const status = document.getElementById("status");
 const progress = document.getElementById("progress");
 
-let history = [
-  {
-    role: "system",
-    content: "You are DuckGPT, a friendly, clever and helpful AI assistant. Your personality is friendly and occasionally funny. Give useful, clear answers."
-  }
-];
+// ===============================
+// MESSAGE DISPLAY
+// ===============================
 
 function addMessage(text, type) {
+
   document.getElementById("welcome")?.remove();
 
   const div = document.createElement("div");
+
   div.className = "message " + type;
   div.textContent = text;
 
   messages.appendChild(div);
+
   messages.scrollTop = messages.scrollHeight;
 
   return div;
 }
 
+// ===============================
+// LOAD AI
+// ===============================
+
 async function loadAI() {
+
   if (engine) return;
 
   if (loading) {
@@ -268,28 +384,46 @@ async function loadAI() {
   }
 
   loading = true;
+
   status.textContent = "Loading AI...";
-  progress.textContent = "Downloading AI model. Please wait...";
+  progress.textContent = "Preparing AI model...";
 
   try {
+
     engine = await CreateMLCEngine(MODEL, {
+
       initProgressCallback: (report) => {
+
         progress.textContent =
-          report.text || "Preparing DuckGPT...";
+          report.text || "Loading DuckGPT...";
+
       }
+
     });
 
     status.textContent = "AI Ready";
-    progress.textContent = "🦆 DuckGPT is ready!";
+    progress.textContent = "Ready to chat.";
+
   } catch (error) {
+
     status.textContent = "Loading failed";
+
     throw error;
+
   } finally {
+
     loading = false;
+
   }
+
 }
 
+// ===============================
+// SEND MESSAGE
+// ===============================
+
 window.sendMessage = async function() {
+
   const text = promptBox.value.trim();
 
   if (!text || busy) return;
@@ -299,7 +433,10 @@ window.sendMessage = async function() {
 
   addMessage(text, "user");
 
-  history.push({ role: "user", content: text });
+  history.push({
+    role: "user",
+    content: text
+  });
 
   busy = true;
   sendButton.disabled = true;
@@ -307,61 +444,145 @@ window.sendMessage = async function() {
   const reply = addMessage("Thinking...", "bot");
 
   try {
+
     await loadAI();
 
-    const result = await engine.chat.completions.create({
+    reply.textContent = "";
+
+    const stream = await engine.chat.completions.create({
+
       messages: history,
-      temperature: 0.7,
-      max_tokens: 700
+
+      temperature: 0.5,
+
+      max_tokens: 350,
+
+      stream: true
+
     });
 
-    const answer =
-      result.choices[0]?.message?.content ||
-      "Sorry, I couldn't generate an answer.";
+    let answer = "";
 
-    reply.textContent = answer;
+    for await (const chunk of stream) {
+
+      const content =
+        chunk.choices[0]?.delta?.content || "";
+
+      answer += content;
+
+      reply.textContent = answer;
+
+      messages.scrollTop = messages.scrollHeight;
+
+    }
+
+    if (!answer.trim()) {
+      answer = "I couldn't generate a response. Please try again.";
+      reply.textContent = answer;
+    }
 
     history.push({
+
       role: "assistant",
       content: answer
+
     });
 
-  } catch (error) {
-    reply.textContent =
-      "Oops! DuckGPT encountered an error: " + error.message;
+    // Keep conversation history manageable.
+    if (history.length > 21) {
 
+      history = [
+        history[0],
+        ...history.slice(-20)
+      ];
+
+    }
+
+  } catch (error) {
+
+    reply.textContent =
+      "Something went wrong: " + error.message;
+
+    // Remove failed user message.
     history.pop();
+
+    status.textContent = "Error";
+
   } finally {
+
     busy = false;
+
     sendButton.disabled = false;
+
     promptBox.focus();
+
     messages.scrollTop = messages.scrollHeight;
+
   }
+
 };
+
+// ===============================
+// NEW CHAT
+// ===============================
 
 window.newChat = function() {
-  history = [history[0]];
+
+  history = [
+    {
+      role: "system",
+      content: systemPrompt
+    }
+  ];
+
   messages.innerHTML = `
+
     <div class="welcome" id="welcome">
+
       <div class="duck">🦆</div>
+
       <h1>Welcome to DuckGPT!</h1>
-      <p>Your friendly AI assistant. Ask me anything.</p>
+
+      <p>Your AI assistant. Ask me anything.</p>
+
     </div>
+
   `;
+
 };
 
+// ===============================
+// ENTER TO SEND
+// ===============================
+
 promptBox.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
+
+  if (
+    event.key === "Enter" &&
+    !event.shiftKey
+  ) {
+
     event.preventDefault();
+
     window.sendMessage();
+
   }
+
 });
 
+// ===============================
+// AUTO RESIZE INPUT
+// ===============================
+
 promptBox.addEventListener("input", () => {
+
   promptBox.style.height = "auto";
+
   promptBox.style.height =
     Math.min(promptBox.scrollHeight, 150) + "px";
+
 });
+
 </script>
 
 </body>
