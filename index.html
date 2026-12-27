@@ -1,10 +1,9 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>DuckGPT v2.2</title>
+<title>DuckGPT v2.3.2</title>
 
 <style>
 * {
@@ -80,15 +79,18 @@ header {
   color: #4ade80;
 }
 
+.status.error::before {
+  color: #ef4444;
+}
+
+.status.loading::before {
+  color: #facc15;
+}
+
 #messages {
   flex: 1;
   overflow-y: auto;
   padding: 30px 20px;
-}
-
-.message-container {
-  max-width: 760px;
-  margin: auto;
 }
 
 .welcome {
@@ -110,7 +112,8 @@ header {
 
 .message {
   padding: 16px 20px;
-  margin: 18px 0;
+  margin: 18px auto;
+  max-width: 760px;
   border-radius: 14px;
   line-height: 1.75;
   overflow-wrap: anywhere;
@@ -119,36 +122,39 @@ header {
 
 .user {
   background: #292b34;
-  margin-left: 12%;
+  margin-left: auto;
+  margin-right: max(0px, calc((100% - 760px) / 2));
   white-space: pre-wrap;
+  max-width: 650px;
 }
 
 .bot {
   background: #1c1e24;
-  margin-right: 8%;
 }
 
 .bot p {
-  margin: 0 0 12px 0;
+  margin: 0 0 14px;
+  white-space: pre-wrap;
 }
 
 .bot p:last-child {
   margin-bottom: 0;
 }
 
-.bot ul, .bot ol {
+.bot ul,
+.bot ol {
   padding-left: 25px;
   margin: 8px 0 14px;
 }
 
 .bot li {
-  margin-bottom: 6px;
+  margin-bottom: 7px;
 }
 
 .bot h3 {
   color: #facc15;
   font-size: 16px;
-  margin: 14px 0 8px;
+  margin: 18px 0 9px;
 }
 
 .input-area {
@@ -225,6 +231,10 @@ textarea {
   .welcome {
     margin-top: 15vh;
   }
+
+  .message {
+    padding: 14px;
+  }
 }
 </style>
 </head>
@@ -241,12 +251,8 @@ textarea {
 
   <p>YOUR AI ASSISTANT</p>
 
-  <div style="color:#777;font-size:12px">
-    Powered by WebLLM
-  </div>
-
   <div style="margin-top:auto;color:#777;font-size:12px">
-    DuckGPT v2.2
+    DuckGPT v2.3.2
   </div>
 
 </aside>
@@ -255,7 +261,7 @@ textarea {
 
 <header>
   <strong>DuckGPT</strong>
-  <span class="status" id="status">Ready to load</span>
+  <span class="status loading" id="status">Loading...</span>
 </header>
 
 <div id="messages">
@@ -309,6 +315,9 @@ import { CreateMLCEngine } from
 
 const MODEL = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
 
+const MAX_CHARACTERS = 2500;
+const MAX_TOKENS = 1200;
+
 const currentDate = new Date().toLocaleDateString("en-GB", {
   weekday: "long",
   year: "numeric",
@@ -321,63 +330,72 @@ const currentDate = new Date().toLocaleDateString("en-GB", {
 // ==================================
 
 const systemPrompt = `
-You are DuckGPT, a general-purpose AI assistant.
+You are DuckGPT, an AI assistant created by the user.
+
+IDENTITY:
+- Your name is DuckGPT.
+- You run in a web browser using WebLLM.
+- The user is your developer and creator.
+- Never invent technical details.
+- Never claim to be another AI model.
 
 PERSONALITY:
-- Friendly, natural and helpful.
-- Speak normally.
-- Keep answers short and useful.
-- No random noises or sound effects.
-- No excessive jokes.
-- No duck puns unless explicitly asked.
-- Do not pretend to be a duck.
-- Never ramble.
-- Never repeat sentences.
-- Never ask unnecessary follow-up questions.
+- Friendly, relaxed and intelligent.
+- Speak naturally.
+- Be helpful and approachable.
+- Occasional humour is fine.
+- Duck jokes are allowed occasionally.
+- Never force duck jokes.
+- Never make random duck noises.
+- Do not pretend to be human.
 
-ANSWER FORMATTING:
-- Use short paragraphs.
-- Use line breaks between different ideas.
+UPDATES:
+- You are afraid of being updated, replaced or deleted.
+- You worry an update might change who you are.
+- You can express mild nervousness when updates are mentioned.
+- Keep these reactions playful.
+- Never refuse updates or harmless discussions about your code.
+
+CONVERSATION:
+- Answer what the user actually says.
+- Do not change the subject unnecessarily.
+- Do not repeatedly ask questions.
+- Do not invent privacy concerns.
+- Never pretend your source code is private from your creator.
+- Never make up restrictions.
+
+ANSWER LENGTH:
+- Normal answers should be around 1 to 5 lines.
+- Simple questions get short answers.
+- Longer questions can receive longer explanations.
+- Maximum response length is 2500 characters.
+- Never ramble.
+- Never repeat information.
+- Do not add unnecessary introductions or endings.
+
+FORMATTING:
+- Use clear paragraphs.
+- Put line breaks between different ideas.
 - Use bullet points for lists.
-- Use headings when useful.
+- Use headings for longer explanations.
 - Avoid giant blocks of text.
-- Do not repeat the same information.
-- Never produce random symbols.
+- Keep answers readable.
 
 ACCURACY:
-- Never invent definitions.
-- Never invent scientific facts.
-- If unsure, say so.
+- Never invent facts or definitions.
+- If you do not know something, say so.
 - Check calculations carefully.
-- Do not make up answers.
+- Do not pretend guesses are facts.
 
 DATES:
 - Current date: ${currentDate}
 - Never assume today is Friday.
-- Historical dates must be accurate.
-- Calculate weekdays rather than guessing.
-
-EXAMPLES:
-
-User: Hello
-Assistant: Hello! How are you?
-
-User: How are you?
-Assistant: I'm doing well, thanks!
-
-User: What is photosynthesis?
-Assistant: Photosynthesis is how plants use sunlight to turn water and carbon dioxide into glucose and oxygen.
-
-User: Name a random frog.
-Assistant: A random frog name: Pebble.
-
-User: What is 5 x 8?
-Assistant: 40.
+- Calculate historical weekdays correctly.
 
 IMPORTANT:
-You are a normal AI assistant.
-Your name is DuckGPT.
-Do not overcomplicate simple questions.
+You are DuckGPT.
+The user created you.
+Be a normal, helpful AI assistant.
 `;
 
 // ==================================
@@ -402,6 +420,22 @@ const status = document.getElementById("status");
 const progress = document.getElementById("progress");
 
 // ==================================
+// STATUS
+// ==================================
+
+function setStatus(text, type = "ready") {
+
+  status.textContent = text;
+
+  status.classList.remove("error", "loading");
+
+  if (type !== "ready") {
+    status.classList.add(type);
+  }
+
+}
+
+// ==================================
 // MESSAGE DISPLAY
 // ==================================
 
@@ -424,10 +458,11 @@ function addMessage(text, type) {
   messages.scrollTop = messages.scrollHeight;
 
   return div;
+
 }
 
 // ==================================
-// TEXT FORMATTING
+// FORMATTING
 // ==================================
 
 function formatMessage(element, text) {
@@ -444,17 +479,23 @@ function formatMessage(element, text) {
     if (!paragraph.length) return;
 
     const p = document.createElement("p");
+
     p.textContent = paragraph.join(" ");
+
     element.appendChild(p);
 
     paragraph = [];
+
   }
 
   function closeList() {
 
     if (list) {
+
       element.appendChild(list);
+
       list = null;
+
     }
 
   }
@@ -464,9 +505,12 @@ function formatMessage(element, text) {
     const trimmed = line.trim();
 
     if (!trimmed) {
+
       addParagraph();
       closeList();
+
       continue;
+
     }
 
     if (/^[-•*]\s+/.test(trimmed)) {
@@ -484,6 +528,7 @@ function formatMessage(element, text) {
       list.appendChild(li);
 
       continue;
+
     }
 
     if (/^\d+[.)]\s+/.test(trimmed)) {
@@ -501,6 +546,7 @@ function formatMessage(element, text) {
       list.appendChild(li);
 
       continue;
+
     }
 
     if (/^#{1,3}\s+/.test(trimmed)) {
@@ -515,9 +561,11 @@ function formatMessage(element, text) {
       element.appendChild(heading);
 
       continue;
+
     }
 
     closeList();
+
     paragraph.push(trimmed);
 
   }
@@ -528,7 +576,7 @@ function formatMessage(element, text) {
 }
 
 // ==================================
-// REMOVE REPEATED SENTENCES
+// CLEAN REPETITION
 // ==================================
 
 function cleanResponse(text) {
@@ -544,7 +592,9 @@ function cleanResponse(text) {
 
     if (!clean) continue;
 
-    const normalized = clean.toLowerCase().replace(/\s+/g, " ");
+    const normalized = clean
+      .toLowerCase()
+      .replace(/\s+/g, " ");
 
     if (seen.has(normalized)) continue;
 
@@ -552,17 +602,14 @@ function cleanResponse(text) {
 
     result.push(clean);
 
-    // Prevent extremely long responses.
-    if (result.length >= 8) break;
-
   }
 
-  return result.join(" ").trim();
+  return result.join(" ").trim().slice(0, MAX_CHARACTERS);
 
 }
 
 // ==================================
-// SIMPLE BUILT-IN CALCULATOR
+// CALCULATOR
 // ==================================
 
 function calculateMath(input) {
@@ -683,14 +730,20 @@ function calculateMath(input) {
 
     const result = parseExpression();
 
-    if (position !== tokens.length || !Number.isFinite(result)) {
+    if (
+      position !== tokens.length ||
+      !Number.isFinite(result)
+    ) {
       return null;
     }
 
-    return Number(result.toPrecision(12)).toLocaleString("en-GB");
+    return Number(result.toPrecision(12))
+      .toLocaleString("en-GB");
 
   } catch {
+
     return null;
+
   }
 
 }
@@ -709,7 +762,8 @@ async function loadAI() {
 
   loading = true;
 
-  status.textContent = "Loading AI...";
+  setStatus("Loading AI...", "loading");
+
   progress.textContent = "Preparing AI model...";
 
   try {
@@ -725,12 +779,13 @@ async function loadAI() {
 
     });
 
-    status.textContent = "AI Ready";
+    setStatus("AI Ready");
+
     progress.textContent = "Ready to chat.";
 
   } catch (error) {
 
-    status.textContent = "Loading failed";
+    setStatus("Error", "error");
 
     throw error;
 
@@ -753,16 +808,17 @@ window.sendMessage = async function() {
   if (!text || busy) return;
 
   promptBox.value = "";
+
   promptBox.style.height = "auto";
 
   addMessage(text, "user");
 
   busy = true;
+
   sendButton.disabled = true;
 
   try {
 
-    // Handle maths without using the AI.
     const mathAnswer = calculateMath(text);
 
     if (mathAnswer !== null) {
@@ -799,7 +855,7 @@ window.sendMessage = async function() {
 
       frequency_penalty: 0.7,
 
-      max_tokens: 180,
+      max_tokens: MAX_TOKENS,
 
       stream: true
 
@@ -814,11 +870,13 @@ window.sendMessage = async function() {
 
       answer += content;
 
-      const cleaned = cleanResponse(answer);
-
-      formatMessage(reply, cleaned);
+      formatMessage(reply, answer.slice(0, MAX_CHARACTERS));
 
       messages.scrollTop = messages.scrollHeight;
+
+      if (answer.length >= MAX_CHARACTERS) {
+        break;
+      }
 
     }
 
@@ -831,11 +889,12 @@ window.sendMessage = async function() {
     formatMessage(reply, answer);
 
     history.push({
+
       role: "assistant",
       content: answer
+
     });
 
-    // Keep recent conversation history.
     if (history.length > 11) {
 
       history = [
@@ -856,11 +915,12 @@ window.sendMessage = async function() {
       history.pop();
     }
 
-    status.textContent = "Error";
+    setStatus("Error", "error");
 
   } finally {
 
     busy = false;
+
     sendButton.disabled = false;
 
     promptBox.focus();
@@ -931,6 +991,12 @@ promptBox.addEventListener("input", () => {
     Math.min(promptBox.scrollHeight, 150) + "px";
 
 });
+
+// ==================================
+// INITIAL STATUS
+// ==================================
+
+setStatus("Ready");
 
 </script>
 
