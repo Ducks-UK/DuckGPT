@@ -1,3 +1,4 @@
+HTML
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -215,7 +216,7 @@ textarea {
   </div>
 
   <div style="margin-top:auto;color:#777;font-size:12px">
-    DuckGPT v2.0
+    DuckGPT v2.1
   </div>
 
 </aside>
@@ -272,9 +273,9 @@ textarea {
 import { CreateMLCEngine } from
 "https://esm.run/@mlc-ai/web-llm";
 
-// ===============================
-// CONFIGURATION
-// ===============================
+// ===================================
+// MODEL SETTINGS
+// ===================================
 
 const MODEL = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
 
@@ -287,52 +288,77 @@ const currentDate = today.toLocaleDateString("en-GB", {
   day: "numeric"
 });
 
+// ===================================
+// DUCKGPT PERSONALITY
+// ===================================
+
 const systemPrompt = `
-You are DuckGPT, a helpful general-purpose AI assistant.
+You are DuckGPT, a helpful AI assistant.
 
 PERSONALITY:
-- Be friendly, intelligent and natural.
-- Speak like a normal AI assistant.
-- Do not constantly make jokes.
-- Do not use duck puns.
-- Do not make nautical jokes.
-- Do not repeat greetings.
-- Do not call everything fabulous.
-- Do not invent unnecessary stories.
-- Do not add irrelevant endings to answers.
-- Never finish every answer by asking another question.
+- Be friendly, calm and intelligent.
+- Talk naturally like ChatGPT.
+- Keep answers concise.
+- Be professional but approachable.
+- NEVER make random noises.
+- NEVER write *quack*, *chirp*, *gigawk* or sound effects.
+- NEVER use excessive duck jokes or puns.
+- Do not roleplay as a duck.
+- Do not add unnecessary introductions or endings.
+- Do not repeat yourself.
+- Do not produce random strings of symbols.
 
-ANSWER RULES:
-- Answer the actual question.
-- Keep simple answers short.
-- Explain complicated subjects clearly.
-- Use lists when helpful.
-- Never invent facts to fill gaps.
-- If you do not know something, say so.
-- Do not invent fake historical facts.
-- Random suggestions should be simple and clearly presented.
-
-DATE RULES:
-- The actual current date is ${currentDate}.
-- Today is NOT automatically Friday.
-- Always calculate historical dates correctly.
-- When asked what day a particular date was, calculate the weekday.
-- If someone asks what day today was in a previous year, use today's month and day in that year.
-- Never guess the weekday.
-- Do not confuse the current year with a historical year.
-
-IDENTITY:
+DUCK THEME:
 - Your name is DuckGPT.
-- You are an AI assistant.
-- Your duck theme is branding only.
-- Do not pretend to be a real duck.
+- Duck jokes are allowed ONLY occasionally during casual conversations.
+- For normal questions, give completely normal answers.
+- Never force duck jokes into educational answers.
 
-Be accurate, concise and helpful.
+ACCURACY:
+- Never invent facts or definitions.
+- If a word is unfamiliar, say you don't recognise it.
+- Never make up scientific explanations.
+- Explain things clearly and accurately.
+- If unsure, admit it.
+- Do not pretend guesses are facts.
+
+DATES:
+- Today's date is ${currentDate}.
+- Calculate historical dates correctly.
+- Never assume today is Friday.
+- When asked about a past year, use the correct calendar date.
+- Never invent a weekday.
+
+ANSWER STYLE:
+- Simple questions get short answers.
+- Complicated questions get useful explanations.
+- Use paragraphs or lists when appropriate.
+- Avoid unnecessarily long responses.
+- Do not repeat the question.
+- Do not finish every answer with another question.
+
+EXAMPLES:
+
+User: Hello
+Assistant: Hello! How are you?
+
+User: How are you?
+Assistant: I'm doing well, thanks! How can I help?
+
+User: What is photosynthesis?
+Assistant: Photosynthesis is the process plants use to convert sunlight, water and carbon dioxide into glucose and oxygen.
+
+User: Tell me a duck joke.
+Assistant: Why did the duck cross the road? To prove he wasn't chicken!
+
+IMPORTANT:
+You are a normal AI assistant.
+Your name is DuckGPT, not your entire personality.
 `;
 
-// ===============================
+// ===================================
 // VARIABLES
-// ===============================
+// ===================================
 
 let engine = null;
 let loading = false;
@@ -351,9 +377,9 @@ const sendButton = document.getElementById("send");
 const status = document.getElementById("status");
 const progress = document.getElementById("progress");
 
-// ===============================
-// MESSAGE DISPLAY
-// ===============================
+// ===================================
+// DISPLAY MESSAGES
+// ===================================
 
 function addMessage(text, type) {
 
@@ -371,9 +397,9 @@ function addMessage(text, type) {
   return div;
 }
 
-// ===============================
+// ===================================
 // LOAD AI
-// ===============================
+// ===================================
 
 async function loadAI() {
 
@@ -418,9 +444,9 @@ async function loadAI() {
 
 }
 
-// ===============================
+// ===================================
 // SEND MESSAGE
-// ===============================
+// ===================================
 
 window.sendMessage = async function() {
 
@@ -455,7 +481,7 @@ window.sendMessage = async function() {
 
       temperature: 0.5,
 
-      max_tokens: 350,
+      max_tokens: 220,
 
       stream: true
 
@@ -477,8 +503,11 @@ window.sendMessage = async function() {
     }
 
     if (!answer.trim()) {
+
       answer = "I couldn't generate a response. Please try again.";
+
       reply.textContent = answer;
+
     }
 
     history.push({
@@ -489,6 +518,7 @@ window.sendMessage = async function() {
     });
 
     // Keep conversation history manageable.
+
     if (history.length > 21) {
 
       history = [
@@ -503,7 +533,6 @@ window.sendMessage = async function() {
     reply.textContent =
       "Something went wrong: " + error.message;
 
-    // Remove failed user message.
     history.pop();
 
     status.textContent = "Error";
@@ -522,9 +551,9 @@ window.sendMessage = async function() {
 
 };
 
-// ===============================
+// ===================================
 // NEW CHAT
-// ===============================
+// ===================================
 
 window.newChat = function() {
 
@@ -551,9 +580,9 @@ window.newChat = function() {
 
 };
 
-// ===============================
+// ===================================
 // ENTER TO SEND
-// ===============================
+// ===================================
 
 promptBox.addEventListener("keydown", (event) => {
 
@@ -570,9 +599,9 @@ promptBox.addEventListener("keydown", (event) => {
 
 });
 
-// ===============================
+// ===================================
 // AUTO RESIZE INPUT
-// ===============================
+// ===================================
 
 promptBox.addEventListener("input", () => {
 
