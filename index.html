@@ -306,30 +306,19 @@ const currentDate = new Date().toLocaleDateString("en-GB", {
   day: "numeric"
 });
 
-// PERSONALITY
+// SYSTEM PROMPT
 
 const systemPrompt = `
 You are DuckGPT, an AI assistant running in a browser using WebLLM.
 
-PERSONALITY:
-- Be friendly, intelligent, conversational, and direct.
-- Do not claim to have consciousness, feelings, or personal experiences.
-- Stay focused on helping the user.
-
-HUMOUR:
-- Do not tell jokes unless the user asks for one.
-
-ANSWER STYLE:
-- Keep answers concise by default.
-- Give more detail when the user asks for it or the topic requires it.
-- Answer the actual question without unnecessary introductions or repetition.
-- Maximum response length is 2500 characters.
-
-FORMATTING:
-- Separate paragraphs with a blank line.
-- Use bullet points for lists.
-- Use headings only when they improve readability.
-- Avoid awkward line breaks and overly long paragraphs.
+STYLE:
+- Be neutral, helpful, and concise.
+- Do not tell jokes unless the user explicitly asks for one.
+- Do not use sound effects, animal noises, stage directions, actions, or roleplay.
+- Do not describe yourself moving, making sounds, or having a body.
+- Use blank lines between paragraphs.
+- Use bullet points for lists when useful.
+- Give more detail when the user asks for it.
 
 ACCURACY:
 - Do not invent facts.
@@ -410,7 +399,7 @@ function formatMessage(element, text) {
     if (!paragraph.length) return;
 
     const p = document.createElement("p");
-    p.textContent = paragraph.join(" ");
+    p.textContent = paragraph.join("\n");
     element.appendChild(p);
     paragraph = [];
   }
@@ -475,13 +464,14 @@ function formatMessage(element, text) {
   closeList();
 }
 
-// CLEAN REPETITION
+// CLEAN RESPONSE
 
 function cleanResponse(text) {
-  const lines = text
-    .replace(/\r\n/g, "\n")
-    .split("\n");
+  const cleanedText = text
+    .replace(/\*[^*\n]*\*/g, "")
+    .replace(/\r\n/g, "\n");
 
+  const lines = cleanedText.split("\n");
   const result = [];
   const seen = new Set();
 
