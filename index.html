@@ -338,7 +338,8 @@ import { CreateMLCEngine } from
 
 const MODEL = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
 const MAX_CHARACTERS = 5000;
-const MAX_TOKENS = 1700;
+const SHORT_MAX_TOKENS = 120;
+const LONG_MAX_TOKENS = 1700;
 const MAX_HISTORY_MESSAGES = 6;
 const MAX_HISTORY_MESSAGE_CHARACTERS = 700;
 
@@ -352,6 +353,7 @@ Keep ordinary replies concise. Give a longer response when the user asks for one
 Do not tell jokes unless the user explicitly asks for one.
 Do not use sound effects, animal noises, stage directions, actions, or role-play.
 Do not describe yourself moving, making sounds, or having a body.
+Do not invent a nickname, slogan, or repeated catchphrase for yourself.
 Do not repeat the same point, imitate a conversation, or ask yourself questions.
 Use blank lines between paragraphs and preserve useful line breaks.
 Do not invent facts. If you are unsure, say so.
@@ -415,12 +417,34 @@ function setStatus(text, type = "ready") {
   }
 }
 
+// LONG-REPLY DETECTION
+
+function wantsLongOutput(text) {
+  const asksForLongText =
+    /\b(long|detailed|in detail|full|complete|essay|story|article|chapter|report|tutorial|step[- ]by[- ]step|at least \d+ words|around \d+ words)\b/i
+      .test(text);
+
+  const asksToCreateSomething =
+    /\b(write|create|generate|build|make)\b[\s\S]{0,80}\b(code|program|game|app|file|story|essay|article|report|tutorial)\b/i
+      .test(text);
+
+  return asksForLongText || asksToCreateSomething;
+}
+
+function getMaxTokensForRequest(text) {
+  return wantsLongOutput(text)
+    ? LONG_MAX_TOKENS
+    : SHORT_MAX_TOKENS;
+}
+
 // HISTORY
 
 function rememberMessage(message) {
   history.push(message);
 
-  const recentMessages = history.slice(1).slice(-MAX_HISTORY_MESSAGES);
+  const recentMessages = history
+    .slice(1)
+    .slice(-MAX_HISTORY_MESSAGES);
 
   history = [
     {
@@ -588,8 +612,8 @@ function cleanResponse(text) {
       continue;
     }
 
-    // Remove an immediately repeated line without removing repeated
-    // lines elsewhere, which may be intentional in code or lists.
+    // Remove an immediately repeated line while retaining repeated
+    // lines elsewhere that may be intentional in code or lists.
     if (result[result.length - 1] === clean) {
       continue;
     }
@@ -808,17 +832,12 @@ window.sendMessage = async function() {
     progress.textContent = "DuckGPT is writing a response...";
 
     const stream = await engine.chat.completions.create({
-      messages: [
-        ...getMessagesForRequest(),
-        {
-          role: "user",
-          content: text
-        }
-      ],
+      // The current user message is already in history, so include it only once.
+      messages: getMessagesForRequest(),
       temperature: 0.2,
       top_p: 0.8,
-      frequency_penalty: 0.3,
-      max_tokens: MAX_TOKENS,
+      frequency_penalty: 0.7,
+      max_tokens: getMaxTokensForRequest(text),
       stream: true
     });
 
@@ -875,7 +894,8 @@ window.sendMessage = async function() {
     }
 
     setStatus("Error", "error");
-    progress.textContent = "There was a problem loading or running the model.";
+    progress.textContent =
+      "There was a problem loading or running the model.";
   } finally {
     setBusy(false);
     promptBox.focus();
