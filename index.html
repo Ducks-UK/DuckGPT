@@ -396,7 +396,7 @@ header {
       <div class="setting full">
         <label for="model-select">Local chat model</label>
         <select id="model-select"></select>
-        <small id="model-help">Only curated chat models present in your WebLLM build are shown.
+        <small>Only curated chat models present in your WebLLM build are shown.
           If replies are garbled, use Clear model cache, reload the page, then load the model again.</small>
       </div>
       <div class="setting full">
@@ -457,8 +457,6 @@ const MAX_HISTORY_MESSAGES = 8;
 const MAX_FILE_CHARS = 20000;
 const RETRY_CUTOFF_MS = 30000;
 
-// Curated small instruction models. Only those present in the loaded
-// WebLLM build are shown. Order matters: the first available is the default.
 const CURATED_MODELS = [
   "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
   "Qwen2.5-3B-Instruct-q4f16_1-MLC",
@@ -870,6 +868,8 @@ function tryCalculator(text) {
   }
 }
 
+// ---- Repetition detection + cutting ----
+
 function hasRunawayRepetition(text) {
   const words = text.toLowerCase().match(/\b[\p{L}\p{N}']+\b/gu) || [];
 
@@ -896,16 +896,71 @@ function hasRunawayRepetition(text) {
   return false;
 }
 
+// Find the character index where repetition starts (the second occurrence),
+// or Infinity if there is none.
+function findRepeatCut(text) {
+  let cut = Infinity;
+
+  // Repeated complete sentences.
+  const sentenceRe = /[^.!?]+[.!?]+/g;
+  const seenSentences = new Set();
+  let match;
+  while ((match = sentenceRe.exec(text))) {
+    const sentence = match[0].trim().toLowerCase();
+    if (sentence.length < 25) continue;
+    if (seenSentences.has(sentence)) {
+      cut = Math.min(cut, match.index);
+      break;
+    }
+    seenSentences.add(sentence);
+  }
+
+  // Repeated 8-word phrases.
+  const wordRe = /\S+/g;
+  const words = [];
+  while ((match = wordRe.exec(text))) {
+    words.push({
+      word: match[0].toLowerCase().replace(/[^\p{L}\p{N}']/gu, ""),
+      index: match.index
+    });
+  }
+
+  const seenPhrases = new Set();
+  for (let i = 0; i <= words.length - 8; i++) {
+    const phrase = words.slice(i, i + 8).map((item) => item.word).join(" ");
+    if (!phrase.trim()) continue;
+    if (seenPhrases.has(phrase)) {
+      cut = Math.min(cut, words[i].index);
+      break;
+    }
+    seenPhrases.add(phrase);
+  }
+
+  return cut;
+}
+
+// Cut the answer at the first repeated part and keep the clean prefix.
+function stripRepetition(text) {
+  const cut = findRepeatCut(text);
+  if (!Number.isFinite(cut)) return text.trim();
+
+  let clean = text.slice(0, cut).trim();
+
+  // Prefer to end on a complete sentence if the prefix has one.
+  const lastEnd = Math.max(
+    clean.lastIndexOf("."),
+    clean.lastIndexOf("!"),
+    clean.lastIndexOf("?")
+  );
+  if (lastEnd >= 40) clean = clean.slice(0, lastEnd + 1).trim();
+
+  return clean;
+}
+
 function isUsableDraft(text) {
   const trimmed = text.trim();
-  if (trimmed.length < 20 || hasRunawayRepetition(trimmed)) return false;
-
-  const words = trimmed.match(/\b[\p{L}\p{N}']+\b/gu) || [];
-  if (words.length < 5) return false;
-
-  const longWords = trimmed.match(/\b[\p{L}]{22,}\b/gu) || [];
-  if (longWords.length >= 2) return false;
-
+  if (!trimmed) return false;
+  if (hasRunawayRepetition(trimmed)) return false;
   return true;
 }
 
@@ -918,8 +973,6 @@ function getPreferredModels() {
     .filter(Boolean);
 
   if (curated.length) return curated;
-
-  // Fallback if WebLLM's naming changed.
   return all.filter((model) => /instruct|chat/i.test(model.model_id));
 }
 
@@ -1136,7 +1189,7 @@ natural, correctly spelled English. Keep it focused.`;
         messages,
         temperature: 0.1,
         top_p: 0.7,
-        frequency_penalty: 0,
+        frequency_penalty: 0.3,
         presence_penalty: 0,
         max_tokens: limits.tokens,
         stream: true
@@ -1166,12 +1219,14 @@ natural, correctly spelled English. Keep it focused.`;
     setStatus("Generating…", "loading");
     progressEl.textContent = "Writing…";
 
-    const firstDraft = await makeDraft(false);
+    const firstRaw = await makeDraft(false);
+    const firstDraft = stripRepetition(firstRaw);
     drafts.push(firstDraft);
 
     if (!isUsableDraft(firstDraft) && Date.now() < retryDeadline) {
       progressEl.textContent = "Rewriting the answer…";
-      const retryDraft = await makeDraft(true);
+      const retryRaw = await makeDraft(true);
+      const retryDraft = stripRepetition(retryRaw);
       drafts.push(retryDraft);
     }
 
@@ -1181,7 +1236,7 @@ natural, correctly spelled English. Keep it focused.`;
 
     const usableDrafts = drafts.filter(isUsableDraft);
     const finalText = usableDrafts[0] ||
-      "The local model produced a repetitive or unclear answer. Try Clear model cache in Settings, reload, then load the model again, or choose another model.";
+      "I couldn't produce a clear answer. Please try again.";
 
     assistantMessage.content = finalText;
     if (!usableDrafts.length) assistantMessage.error = true;
@@ -1190,11 +1245,8 @@ natural, correctly spelled English. Keep it focused.`;
     if (assistantMessage.error) assistantNode.classList.add("error-message");
 
     await saveChat();
-    progressEl.textContent = usableDrafts.length
-      ? "Ready to chat."
-      : "Model output rejected. Try clearing the model cache or another model.";
-    setStatus(usableDrafts.length ? "Ready" : "Model output rejected",
-      usableDrafts.length ? "" : "error");
+    progressEl.textContent = "Ready to chat.";
+    setStatus("Ready");
   } catch (error) {
     const cancelled = error?.name === "AbortError" || controller.signal.aborted;
 
@@ -1261,7 +1313,7 @@ async function sendMessage() {
   renderMessages();
   await saveChat();
 
-  if (/^(hi|hello|hey|helo)[!. ]*$/i.test(text)) {
+  if (/^(hi|hello|hey|helo|hiya|yo)[!. ]*$/i.test(text)) {
     currentChat.messages.push({
       id: newId(),
       role: "assistant",
@@ -1388,7 +1440,6 @@ async function loadSettings() {
     .map((option) => option.value)
     .filter(Boolean);
 
-  // Drop any old model that is no longer in the curated list.
   if (!available.includes(settings.model)) {
     settings.model = chooseDefaultModel();
   }
@@ -1418,16 +1469,6 @@ async function clearModelCache() {
       await Promise.all(modelKeys.map((key) => caches.delete(key)));
     }
 
-    // Also try WebLLM's own cache namespace if it exists.
-    try {
-      if (typeof navigator !== "undefined" && navigator.storage?.getDirectory) {
-        const root = await navigator.storage.getDirectory();
-        // IndexedDB cache used by WebLLM is removed below.
-        void root;
-      }
-    } catch {}
-
-    // WebLLM stores downloaded weights in IndexedDB under its own database names.
     try {
       const dbs = await indexedDB.databases?.();
       if (Array.isArray(dbs)) {
