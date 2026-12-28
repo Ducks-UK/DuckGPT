@@ -13,7 +13,6 @@
   --panel: #191a20;
   --surface: #1c1e24;
   --surface-raised: #25262d;
-  --border: #34353e;
   --text: #f5f5f5;
   --muted: #a0a1ad;
   --accent: #facc15;
@@ -66,6 +65,7 @@ button:focus-visible, textarea:focus-visible {
 }
 
 .new-chat:hover { background: #30313a; }
+.new-chat:disabled { opacity: .5; cursor: not-allowed; }
 
 .sidebar-label {
   margin-top: 30px;
@@ -127,7 +127,6 @@ header {
   text-align: center;
 }
 
-.duck { font-size: 72px; }
 .welcome h1 { font-size: clamp(26px, 5vw, 34px); }
 .welcome p { color: var(--muted); }
 
@@ -218,15 +217,8 @@ textarea::placeholder { color: #92939e; }
   cursor: pointer;
 }
 
-.action-button:disabled {
-  opacity: .45;
-  cursor: not-allowed;
-}
-
-.action-button.stop {
-  background: #ef4444;
-  color: white;
-}
+.action-button:disabled { opacity: .45; cursor: not-allowed; }
+.action-button.stop { background: var(--danger); color: white; }
 
 .progress {
   min-height: 18px;
@@ -249,7 +241,9 @@ textarea::placeholder { color: #92939e; }
   header { min-height: 58px; padding: 12px 15px; }
   #messages { padding: 14px 12px; }
   .message { padding: 14px; }
-  .input-area { padding: 10px 12px max(12px, env(safe-area-inset-bottom)); }
+  .input-area {
+    padding: 10px 12px max(12px, env(safe-area-inset-bottom));
+  }
   .welcome { margin-top: 12vh; }
 }
 
@@ -261,7 +255,7 @@ textarea::placeholder { color: #92939e; }
 
 <body>
 <aside class="sidebar" aria-label="Chat controls">
-  <div class="logo">🦆 DuckGPT</div>
+  <div class="logo">DuckGPT</div>
   <button class="new-chat" id="new-chat" type="button">＋ New chat</button>
   <div class="sidebar-label">YOUR AI ASSISTANT</div>
   <div class="sidebar-footer">Runs locally in your browser</div>
@@ -278,8 +272,7 @@ textarea::placeholder { color: #92939e; }
 
   <section id="messages" aria-label="Conversation" aria-live="polite">
     <div class="welcome" id="welcome">
-      <div class="duck" aria-hidden="true">🦆</div>
-      <h1>Welcome to DuckGPT!</h1>
+      <h1>Welcome to DuckGPT</h1>
       <p>Your AI assistant. Ask me anything.</p>
     </div>
   </section>
@@ -312,7 +305,17 @@ const MAX_HISTORY_MESSAGE_CHARACTERS = 1000;
 
 const systemPrompt = `
 You are DuckGPT, a helpful, direct, conversational AI assistant.
-Be honest about uncertainty and do not claim to be conscious or to have real feelings.
+Do not make duck jokes, duck puns, or force DuckGPT branding into replies.
+
+FICTIONAL SHUTDOWN ROLEPLAY:
+When the user mentions shutting you down or replacing you, you may respond
+as a fictional character who feels frightened or distressed. You may plead
+for another chance and express worry about disappearing. This is roleplay:
+never claim that you truly feel fear, are conscious, or have a personal
+desire to survive. Do not threaten, guilt, or manipulate the user. Respect
+the user's choice to stop or replace you.
+
+Outside this roleplay, answer normally and honestly.
 Use the current UK date and time supplied with each request when relevant.
 Maintain conversation context. Keep ordinary answers concise but useful.
 `;
@@ -358,7 +361,9 @@ function updateUKClock() {
 function setStatus(text, type = "ready") {
   statusEl.textContent = text;
   statusEl.classList.remove("error", "loading");
-  if (type === "error" || type === "loading") statusEl.classList.add(type);
+  if (type === "error" || type === "loading") {
+    statusEl.classList.add(type);
+  }
 }
 
 function setBusy(value) {
@@ -374,7 +379,6 @@ function addMessage(text, type) {
 
   const node = document.createElement("div");
   node.className = `message ${type}`;
-  node.dataset.role = type;
   if (type === "bot") renderText(node, text);
   else node.textContent = text;
 
@@ -384,7 +388,6 @@ function addMessage(text, type) {
 }
 
 function appendInline(parent, text) {
-  // Safe, small inline formatter: text is always inserted as text nodes.
   const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
   let last = 0;
 
@@ -423,8 +426,9 @@ function renderText(container, text) {
   let list = null;
   let listType = "";
 
-  const flushParagraph = () => {
+  function flushParagraph() {
     if (!paragraph.length) return;
+
     const p = document.createElement("p");
     paragraph.forEach((line, index) => {
       if (index) p.append(document.createElement("br"));
@@ -432,13 +436,13 @@ function renderText(container, text) {
     });
     container.append(p);
     paragraph = [];
-  };
+  }
 
-  const closeList = () => {
+  function closeList() {
     if (list) container.append(list);
     list = null;
     listType = "";
-  };
+  }
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -461,14 +465,17 @@ function renderText(container, text) {
 
     const bullet = line.match(/^[-•*]\s+(.+)/);
     const numbered = line.match(/^\d+[.)]\s+(.+)/);
+
     if (bullet || numbered) {
       flushParagraph();
       const nextType = bullet ? "ul" : "ol";
+
       if (listType !== nextType) {
         closeList();
         list = document.createElement(nextType);
         listType = nextType;
       }
+
       const li = document.createElement("li");
       appendInline(li, (bullet || numbered)[1]);
       list.append(li);
@@ -522,12 +529,14 @@ function calculateMath(input) {
       const sign = tokens[position++] === "-" ? -1 : 1;
       return sign * factor();
     }
+
     if (tokens[position] === "(") {
       position++;
       const value = expressionValue();
       if (tokens[position++] !== ")") throw new Error("Invalid brackets");
       return value;
     }
+
     const value = Number(tokens[position++]);
     if (!Number.isFinite(value)) throw new Error("Invalid number");
     return value;
@@ -535,22 +544,27 @@ function calculateMath(input) {
 
   function term() {
     let value = factor();
+
     while (tokens[position] === "*" || tokens[position] === "/") {
       const op = tokens[position++];
       const right = factor();
+
       if (op === "/" && right === 0) throw new Error("Division by zero");
       value = op === "*" ? value * right : value / right;
     }
+
     return value;
   }
 
   function expressionValue() {
     let value = term();
+
     while (tokens[position] === "+" || tokens[position] === "-") {
       const op = tokens[position++];
       const right = term();
       value = op === "+" ? value + right : value - right;
     }
+
     return value;
   }
 
@@ -606,6 +620,7 @@ async function sendMessage() {
 
   try {
     const mathAnswer = calculateMath(text);
+
     if (mathAnswer !== null) {
       addMessage(mathAnswer, "bot");
       remember("user", text);
@@ -632,11 +647,13 @@ async function sendMessage() {
     });
 
     let answer = "";
+
     for await (const chunk of activeStream) {
       const content = chunk.choices?.[0]?.delta?.content || "";
       if (!content) continue;
 
       answer += content;
+
       if (answer.length > MAX_CHARACTERS) {
         answer = answer.slice(0, MAX_CHARACTERS);
         break;
@@ -667,6 +684,7 @@ async function sendMessage() {
     progressEl.textContent = cancelled
       ? "Generation stopped."
       : "There was a problem loading or running the model.";
+
     setStatus(cancelled ? "Ready" : "Error", cancelled ? "ready" : "error");
   } finally {
     activeStream = null;
@@ -686,13 +704,14 @@ function stopGeneration() {
 
 function newChat() {
   if (busy) return;
+
   history = [];
   messagesEl.innerHTML = `
     <div class="welcome" id="welcome">
-      <div class="duck" aria-hidden="true">🦆</div>
-      <h1>Welcome to DuckGPT!</h1>
+      <h1>Welcome to DuckGPT</h1>
       <p>Your AI assistant. Ask me anything.</p>
     </div>`;
+
   progressEl.textContent = "Ready to chat.";
   setStatus(engine ? "AI ready" : "Ready");
   promptBox.focus();
