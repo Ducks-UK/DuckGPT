@@ -396,8 +396,8 @@ header {
       <div class="setting full">
         <label for="model-select">Local chat model</label>
         <select id="model-select"></select>
-        <small>Only curated chat models present in your WebLLM build are shown.
-          If replies are garbled, use Clear model cache, reload the page, then load the model again.</small>
+        <small>3B models answer better but download ~1.5–2 GB. If replies are odd, use
+          Clear model cache, reload, then load the model again.</small>
       </div>
       <div class="setting full">
         <label for="personality-select">Personality</label>
@@ -453,15 +453,16 @@ import * as pdfjsLib from "https://esm.run/pdfjs-dist";
 
 const DB_NAME = "duckgpt-local";
 const DB_VERSION = 1;
-const MAX_HISTORY_MESSAGES = 8;
+const MAX_HISTORY_MESSAGES = 6;
 const MAX_FILE_CHARS = 20000;
 const RETRY_CUTOFF_MS = 30000;
 
+// Bigger models first. 3B gives noticeably better answers than 1.5B.
 const CURATED_MODELS = [
-  "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
   "Qwen2.5-3B-Instruct-q4f16_1-MLC",
-  "Llama-3.2-1B-Instruct-q4f16_1-MLC",
   "Llama-3.2-3B-Instruct-q4f16_1-MLC",
+  "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+  "Llama-3.2-1B-Instruct-q4f16_1-MLC",
   "SmolLM2-1.7B-Instruct-q4f16_1-MLC",
   "SmolLM2-360M-Instruct-q4f16_1-MLC",
   "Phi-3.5-mini-instruct-q4f16_1-MLC",
@@ -476,13 +477,18 @@ const MODE_LIMITS = {
   code: { chars: 6000, tokens: 1000 }
 };
 
+// No duck persona: the model only does duck jokes if the user asks.
 const BASE_PROMPT = `
-You are DuckGPT, a helpful, accurate assistant.
-Answer the user's latest message directly. Keep casual conversation natural
-and brief. Do not repeat the question or invent facts. Do not add the current
-date or time unless asked. Use clear, correctly spelled English.
-For stories, write a complete story with a beginning, middle, and end.
-If uncertain, say so rather than guessing.
+You are a helpful, accurate assistant. You are not a character.
+Reply only to the user's latest message. Answer what was asked, briefly and
+naturally. If the user sends a short or casual message, reply with one short
+sentence that fits the conversation.
+Do not write a story unless the user asks for a story.
+Do not make puns, jokes, or sound effects unless the user asks for them.
+Never repeat sentences or phrases. Never repeat the user's message back.
+Never invent a name for the user.
+If you do not understand the message, say you are not sure what they mean and
+ask one short question. Use correct English.
 `;
 
 const PERSONALITIES = {
@@ -768,12 +774,15 @@ function buildSystemPrompt() {
 }
 
 function buildRequestMessages() {
-  const history = currentChat.messages.slice(-MAX_HISTORY_MESSAGES);
+  const history = currentChat.messages
+    .filter((message) => !message.error)
+    .slice(-MAX_HISTORY_MESSAGES);
+
   return [
     { role: "system", content: buildSystemPrompt() },
     ...history.map((message) => ({
       role: message.role,
-      content: String(message.content || "").slice(-6000)
+      content: String(message.content || "").slice(-4000)
     }))
   ];
 }
@@ -870,13 +879,17 @@ function tryCalculator(text) {
 
 // ---- Repetition detection + cutting ----
 
+const CHAR_RUN = /(.)\1{5,}/;
+
 function hasRunawayRepetition(text) {
+  if (CHAR_RUN.test(text.slice(20))) return true;
+
   const words = text.toLowerCase().match(/\b[\p{L}\p{N}']+\b/gu) || [];
 
-  if (words.length >= 24) {
+  if (words.length >= 30) {
     const counts = new Map();
-    for (let i = 0; i <= words.length - 8; i++) {
-      const phrase = words.slice(i, i + 8).join(" ");
+    for (let i = 0; i <= words.length - 9; i++) {
+      const phrase = words.slice(i, i + 9).join(" ");
       const count = (counts.get(phrase) || 0) + 1;
       counts.set(phrase, count);
       if (count >= 2) return true;
@@ -885,7 +898,7 @@ function hasRunawayRepetition(text) {
 
   const sentences = (text.match(/[^.!?]+[.!?]+/g) || [])
     .map((sentence) => sentence.trim().toLowerCase())
-    .filter((sentence) => sentence.length > 25);
+    .filter((sentence) => sentence.length > 30);
 
   const seen = new Set();
   for (const sentence of sentences) {
@@ -896,18 +909,18 @@ function hasRunawayRepetition(text) {
   return false;
 }
 
-// Find the character index where repetition starts (the second occurrence),
-// or Infinity if there is none.
 function findRepeatCut(text) {
   let cut = Infinity;
 
-  // Repeated complete sentences.
+  const run = text.slice(20).match(CHAR_RUN);
+  if (run) cut = Math.min(cut, 20 + run.index);
+
   const sentenceRe = /[^.!?]+[.!?]+/g;
   const seenSentences = new Set();
   let match;
   while ((match = sentenceRe.exec(text))) {
     const sentence = match[0].trim().toLowerCase();
-    if (sentence.length < 25) continue;
+    if (sentence.length < 30) continue;
     if (seenSentences.has(sentence)) {
       cut = Math.min(cut, match.index);
       break;
@@ -915,7 +928,6 @@ function findRepeatCut(text) {
     seenSentences.add(sentence);
   }
 
-  // Repeated 8-word phrases.
   const wordRe = /\S+/g;
   const words = [];
   while ((match = wordRe.exec(text))) {
@@ -926,8 +938,8 @@ function findRepeatCut(text) {
   }
 
   const seenPhrases = new Set();
-  for (let i = 0; i <= words.length - 8; i++) {
-    const phrase = words.slice(i, i + 8).map((item) => item.word).join(" ");
+  for (let i = 0; i <= words.length - 9; i++) {
+    const phrase = words.slice(i, i + 9).map((item) => item.word).join(" ");
     if (!phrase.trim()) continue;
     if (seenPhrases.has(phrase)) {
       cut = Math.min(cut, words[i].index);
@@ -939,14 +951,12 @@ function findRepeatCut(text) {
   return cut;
 }
 
-// Cut the answer at the first repeated part and keep the clean prefix.
 function stripRepetition(text) {
   const cut = findRepeatCut(text);
   if (!Number.isFinite(cut)) return text.trim();
 
   let clean = text.slice(0, cut).trim();
 
-  // Prefer to end on a complete sentence if the prefix has one.
   const lastEnd = Math.max(
     clean.lastIndexOf("."),
     clean.lastIndexOf("!"),
@@ -955,6 +965,28 @@ function stripRepetition(text) {
   if (lastEnd >= 40) clean = clean.slice(0, lastEnd + 1).trim();
 
   return clean;
+}
+
+function removeOffTopicQuacks(text, userText) {
+  if (/\bduck/i.test(userText)) return text;
+  if (!/\bquack/i.test(text)) return text;
+
+  return text
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => !/\bquack/i.test(sentence))
+    .join(" ")
+    .trim();
+}
+
+function cleanOutput(text, userText) {
+  let out = String(text || "");
+
+  out = out.replace(/^\s*(assistant|duckgpt|ai)\s*:\s*/i, "");
+  out = stripRepetition(out);
+  out = removeOffTopicQuacks(out, userText);
+  out = stripRepetition(out);
+
+  return out.trim();
 }
 
 function isUsableDraft(text) {
@@ -1180,17 +1212,17 @@ async function generateReply({ regenerateIndex = null } = {}) {
         messages[0].content += `
 
 Your previous attempt was repetitive or unclear. Start over and answer the
-user's latest request directly. Do not repeat phrases or sentences. Use
-natural, correctly spelled English. Keep it focused.`;
+user's latest request directly with one short, clear answer. Do not repeat
+phrases or sentences. Do not make jokes or puns.`;
       }
 
       let text = "";
       const stream = await activeEngine.chat.completions.create({
         messages,
-        temperature: 0.1,
-        top_p: 0.7,
-        frequency_penalty: 0.3,
-        presence_penalty: 0,
+        temperature: 0,
+        top_p: 1,
+        frequency_penalty: 0.5,
+        presence_penalty: 0.4,
         max_tokens: limits.tokens,
         stream: true
       });
@@ -1220,13 +1252,13 @@ natural, correctly spelled English. Keep it focused.`;
     progressEl.textContent = "Writing…";
 
     const firstRaw = await makeDraft(false);
-    const firstDraft = stripRepetition(firstRaw);
+    const firstDraft = cleanOutput(firstRaw, lastUser.content);
     drafts.push(firstDraft);
 
     if (!isUsableDraft(firstDraft) && Date.now() < retryDeadline) {
       progressEl.textContent = "Rewriting the answer…";
       const retryRaw = await makeDraft(true);
-      const retryDraft = stripRepetition(retryRaw);
+      const retryDraft = cleanOutput(retryRaw, lastUser.content);
       drafts.push(retryDraft);
     }
 
@@ -1236,7 +1268,7 @@ natural, correctly spelled English. Keep it focused.`;
 
     const usableDrafts = drafts.filter(isUsableDraft);
     const finalText = usableDrafts[0] ||
-      "I couldn't produce a clear answer. Please try again.";
+      "I'm not sure what you mean. Could you say a bit more?";
 
     assistantMessage.content = finalText;
     if (!usableDrafts.length) assistantMessage.error = true;
@@ -1286,6 +1318,15 @@ natural, correctly spelled English. Keep it focused.`;
   }
 }
 
+function quickReply(text) {
+  return {
+    id: newId(),
+    role: "assistant",
+    content: text,
+    createdAt: Date.now()
+  };
+}
+
 async function sendMessage() {
   const text = promptBox.value.trim();
   if (!text || busy) return;
@@ -1314,12 +1355,14 @@ async function sendMessage() {
   await saveChat();
 
   if (/^(hi|hello|hey|helo|hiya|yo)[!. ]*$/i.test(text)) {
-    currentChat.messages.push({
-      id: newId(),
-      role: "assistant",
-      content: "Hello! How can I help?",
-      createdAt: Date.now()
-    });
+    currentChat.messages.push(quickReply("Hello! How can I help?"));
+    renderMessages();
+    await saveChat();
+    return;
+  }
+
+  if (/^(what|huh|eh|hm+|wut|what\?)\??$/i.test(text)) {
+    currentChat.messages.push(quickReply("What would you like to know?"));
     renderMessages();
     await saveChat();
     return;
