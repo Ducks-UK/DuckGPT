@@ -401,7 +401,7 @@ header {
       <div class="setting full">
         <label for="model-select">Supported local AI model</label>
         <select id="model-select"></select>
-        <small>Models run in your browser. Output quality depends on the selected model and device.</small>
+        <small>Models run in your browser. Output quality depends on the model and device.</small>
       </div>
 
       <div class="setting full">
@@ -469,6 +469,7 @@ const DB_VERSION = 1;
 const MAX_HISTORY_MESSAGES = 8;
 const MAX_FILE_CHARS = 20000;
 const PREFERRED_MODEL = "Llama-3.2-3B-Instruct-q4f32_1-MLC";
+const GENERATION_DEADLINE_MS = 30_000;
 
 const MODE_LIMITS = {
   normal: { chars: 3000, tokens: 500 },
@@ -484,8 +485,8 @@ or follow-up topics. Do not add the current date or time unless the user asks.
 Do not make duck jokes or puns. Do not claim to be conscious or to have feelings.
 
 When writing stories, use standard spelling, grammar, and punctuation.
-Before finishing, check the response for obvious spelling mistakes and repeated
-sentences. If uncertain about a fact, say so rather than guessing.
+Before finishing, check for obvious spelling mistakes and repeated sentences.
+If uncertain about a fact, say so rather than guessing.
 
 CHESS:
 Help with rules, legal moves, notation, tactics, strategy, openings,
@@ -931,6 +932,7 @@ function tryCalculator(text) {
 
 function hasRunawayRepetition(text) {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+
   if (words.length >= 36) {
     const tail = words.slice(-10).join(" ");
     let count = 0;
@@ -948,9 +950,10 @@ function hasRunawayRepetition(text) {
 
     if (recent.length >= 3) {
       const last = recent.at(-1).toLowerCase();
-      if (last.length > 20 && recent.filter((sentence) =>
-        sentence.toLowerCase() === last
-      ).length >= 3) return true;
+      if (last.length > 20 &&
+          recent.filter((sentence) => sentence.toLowerCase() === last).length >= 3) {
+        return true;
+      }
     }
 
     const unusual = (text.match(/[^\p{L}\p{N}\s.,!?'"():;_\-]/gu) || []).length;
@@ -960,12 +963,23 @@ function hasRunawayRepetition(text) {
   return false;
 }
 
-function getAvailableModels() {
-  return prebuiltAppConfig.model_list || [];
+function scoreDraft(text) {
+  if (!text) return -1000;
+
+  const words = text.toLowerCase().match(/\b[\p{L}\p{N}']+\b/gu) || [];
+  const uniqueRatio = words.length ? new Set(words).size / words.length : 0;
+  const repeated = hasRunawayRepetition(text);
+  const suspiciousWords =
+    (text.match(/\b(?:[a-z]{1,2}[A-Z]|[A-Za-z]{16,})\b/g) || []).length;
+
+  return Math.min(words.length, 250) +
+    uniqueRatio * 100 -
+    (repeated ? 250 : 0) -
+    suspiciousWords * 5;
 }
 
 function getPreferredModels() {
-  const models = getAvailableModels();
+  const models = prebuiltAppConfig.model_list || [];
   const chatModels = models.filter((model) => /instruct|chat/i.test(model.model_id));
   return chatModels.length ? chatModels : models;
 }
@@ -975,10 +989,10 @@ function chooseDefaultModel() {
   const exact = models.find((model) => model.model_id === PREFERRED_MODEL);
   if (exact) return exact.model_id;
 
-  const threeB = models.find((model) =>
+  const similar = models.find((model) =>
     /Llama-3\.2-3B-Instruct/i.test(model.model_id)
   );
-  return threeB?.model_id || models[0]?.model_id || "";
+  return similar?.model_id || models[0]?.model_id || "";
 }
 
 function populateModelOptions() {
@@ -986,7 +1000,6 @@ function populateModelOptions() {
   select.replaceChildren();
 
   const models = getPreferredModels();
-
   if (!models.length) {
     const option = document.createElement("option");
     option.value = "";
@@ -997,14 +1010,12 @@ function populateModelOptions() {
   }
 
   select.disabled = false;
-
   for (const model of models) {
     const option = document.createElement("option");
     option.value = model.model_id;
     option.textContent = model.model_id;
     select.append(option);
   }
-
   select.value = chooseDefaultModel();
 }
 
@@ -1133,8 +1144,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
   const runId = ++generationId;
   const controller = new AbortController();
   generationController = controller;
-  const mode = getMode();
-  const limits = MODE_LIMITS[mode];
+  const limits = MODE_LIMITS[getMode()];
   let assistantMessage = null;
   let assistantNode = null;
 
@@ -1158,7 +1168,9 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
       if (results.length) {
         requestMessages[0].content += "\n\nWikipedia search results:\n" +
-          results.map((item) => `${item.title}\n${item.url}\n${item.extract}`).join("\n\n");
+          results.map((item) =>
+            `${item.title}\n${item.url}\n${item.extract}`
+          ).join("\n\n");
       }
     }
 
@@ -1183,56 +1195,95 @@ async function generateReply({ regenerateIndex = null } = {}) {
     assistantNode = addMessageNode(assistantMessage, currentChat.messages.length - 1);
     const contentNode = assistantNode.querySelector(".message-content");
 
+    const startedAt = Date.now();
+    const deadline = startedAt + GENERATION_DEADLINE_MS;
+    const drafts = [];
+
+    async function makeDraft(rethink = false) {
+      const messages = requestMessages.map((message) => ({ ...message }));
+
+      if (rethink) {
+        messages[0].content += `
+
+IMPORTANT: The previous attempt was repetitive or unclear.
+Write a fresh answer to the user's latest request. Do not copy sentences
+or phrases from the previous attempt. Use clear, correctly spelled English.
+Stay focused. If asked for a story, write a short complete story with a
+beginning, middle, and end.`;
+      }
+
+      let text = "";
+      const stream = await activeEngine.chat.completions.create({
+        messages,
+        temperature: rethink ? 0.1 : Math.min(Number(settings.temperature) || 0, 0.2),
+        top_p: 0.7,
+        frequency_penalty: 0,
+        presence_penalty: 0,
+        max_tokens: limits.tokens,
+        stream: true
+      });
+
+      for await (const chunk of stream) {
+        if (controller.signal.aborted || runId !== generationId) {
+          throw new DOMException("Cancelled", "AbortError");
+        }
+
+        text += chunk.choices?.[0]?.delta?.content || "";
+
+        // Show the current draft while it is being generated.
+        assistantMessage.content = text;
+        contentNode.innerHTML = safeMarkdown(text);
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+
+        if (text.length >= limits.chars) {
+          text = text.slice(0, limits.chars);
+          break;
+        }
+
+        // Stop a clearly repetitive draft early so a retry can be attempted.
+        if (hasRunawayRepetition(text)) break;
+
+        // The timer is checked between streamed chunks. It cannot interrupt
+        // a model operation that is currently blocked inside the browser.
+        if (Date.now() >= deadline) break;
+      }
+
+      return text.trim();
+    }
+
     setStatus("Generating…", "loading");
-    progressEl.textContent = "Generating locally…";
+    progressEl.textContent = "Writing…";
 
-    const stream = await activeEngine.chat.completions.create({
-      messages: requestMessages,
-      temperature: Math.min(Number(settings.temperature) || 0, 0.2),
-      top_p: 0.7,
-      frequency_penalty: 0,
-      presence_penalty: 0,
-      max_tokens: limits.tokens,
-      stream: true
-    });
+    const firstDraft = await makeDraft(false);
+    drafts.push(firstDraft);
 
-    let stoppedForRepetition = false;
+    const firstLooksBad =
+      !firstDraft ||
+      hasRunawayRepetition(firstDraft) ||
+      firstDraft.length < 30;
 
-    for await (const chunk of stream) {
-      if (controller.signal.aborted || runId !== generationId) {
-        throw new DOMException("Cancelled", "AbortError");
-      }
-
-      const piece = chunk.choices?.[0]?.delta?.content || "";
-      if (!piece) continue;
-
-      assistantMessage.content += piece;
-
-      if (assistantMessage.content.length >= limits.chars) {
-        assistantMessage.content = assistantMessage.content.slice(0, limits.chars);
-        break;
-      }
-
-      if (hasRunawayRepetition(assistantMessage.content)) {
-        stoppedForRepetition = true;
-        break;
-      }
-
-      contentNode.innerHTML = safeMarkdown(assistantMessage.content);
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+    if (firstLooksBad && Date.now() < deadline && !controller.signal.aborted) {
+      progressEl.textContent = "Rewriting the answer…";
+      const secondDraft = await makeDraft(true);
+      drafts.push(secondDraft);
     }
 
     if (controller.signal.aborted || runId !== generationId) {
       throw new DOMException("Cancelled", "AbortError");
     }
 
-    if (stoppedForRepetition) {
-      assistantMessage.content +=
-        "\n\n[Stopped because the model began repeating or producing unusual text.]";
-    }
+    const bestDraft = drafts
+      .filter(Boolean)
+      .sort((a, b) => scoreDraft(b) - scoreDraft(a))[0] || "";
 
-    if (!assistantMessage.content.trim()) {
-      assistantMessage.content = "I didn’t receive a response. Please try again.";
+    assistantMessage.content = bestDraft;
+
+    if (!bestDraft) {
+      assistantMessage.content =
+        "I couldn’t produce a clear answer. Please try again.";
+    } else if (hasRunawayRepetition(bestDraft)) {
+      assistantMessage.content +=
+        "\n\n[The model still produced repetitive text. Try a different model.]";
     }
 
     contentNode.innerHTML = safeMarkdown(assistantMessage.content);
