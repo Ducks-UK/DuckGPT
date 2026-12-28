@@ -396,8 +396,8 @@ header {
       <div class="setting full">
         <label for="model-select">Local chat model</label>
         <select id="model-select"></select>
-        <small>3B models answer better but download ~1.5–2 GB. If replies are odd, use
-          Clear model cache, reload, then load the model again.</small>
+        <small>Small models (360M, 1B) loop and repeat. Use a 3B model for normal answers.
+          If replies are garbled, use Clear model cache, reload, then load the model again.</small>
       </div>
       <div class="setting full">
         <label for="personality-select">Personality</label>
@@ -457,7 +457,6 @@ const MAX_HISTORY_MESSAGES = 6;
 const MAX_FILE_CHARS = 20000;
 const RETRY_CUTOFF_MS = 30000;
 
-// Bigger models first. 3B gives noticeably better answers than 1.5B.
 const CURATED_MODELS = [
   "Qwen2.5-3B-Instruct-q4f16_1-MLC",
   "Llama-3.2-3B-Instruct-q4f16_1-MLC",
@@ -477,7 +476,6 @@ const MODE_LIMITS = {
   code: { chars: 6000, tokens: 1000 }
 };
 
-// No duck persona: the model only does duck jokes if the user asks.
 const BASE_PROMPT = `
 You are a helpful, accurate assistant. You are not a character.
 Reply only to the user's latest message. Answer what was asked, briefly and
@@ -485,8 +483,9 @@ naturally. If the user sends a short or casual message, reply with one short
 sentence that fits the conversation.
 Do not write a story unless the user asks for a story.
 Do not make puns, jokes, or sound effects unless the user asks for them.
-Never repeat sentences or phrases. Never repeat the user's message back.
+Never repeat sentences, words, or phrases. Never repeat the user's message back.
 Never invent a name for the user.
+Do not state the time or date; if asked, the app answers for you.
 If you do not understand the message, say you are not sure what they mean and
 ask one short question. Use correct English.
 `;
@@ -497,6 +496,16 @@ const PERSONALITIES = {
   concise: "Keep answers brief unless the user asks for detail.",
   teacher: "Explain patiently using clear steps and examples."
 };
+
+const SMALL_TALK = [
+  [/^(h+e+l+o+|h+i+y*a*|h+e+y+|y+o+|hel+o+)[!. ]*$/i, "Hello! How can I help?"],
+  [/^(thanks|thank you|thx|ty|cheers)[!. ]*$/i, "You're welcome!"],
+  [/^(ok|okay|k|kk|alright)[!. ]*$/i, "👍"],
+  [/^(aw+|aww+|awww+)[!. ]*$/i, "😊"],
+  [/^(lol|lmao|haha+|hehe+)[!. ]*$/i, "😄"],
+  [/^(nice|cool|great|awesome)[!. ]*$/i, "👍"],
+  [/^(what|huh|eh|hm+|wut|what\?)\??$/i, "What would you like to know?"]
+];
 
 const $ = (id) => document.getElementById(id);
 const messagesEl = $("messages");
@@ -775,7 +784,7 @@ function buildSystemPrompt() {
 
 function buildRequestMessages() {
   const history = currentChat.messages
-    .filter((message) => !message.error)
+    .filter(isCleanHistoryMessage)
     .slice(-MAX_HISTORY_MESSAGES);
 
   return [
@@ -800,6 +809,19 @@ function isDateQuestion(text) {
   ].some((pattern) => pattern.test(normalized));
 }
 
+function isTimeQuestion(text) {
+  const normalized = text.toLowerCase().replace(/[’]/g, "'");
+  return [
+    /\bwhat\s+time\s+is\s+it\b/,
+    /\bwhat\s+time\s+it\s+is\b/,
+    /\bwhat(?:'s| is)\s+the\s+time\b/,
+    /\bcurrent\s+time\b/,
+    /\btime\s+(?:is\s+it|now|right now)\b/,
+    /\bwhat\s+time\b.*\b(?:now|rn|right now)\b/,
+    /\btime\s+rn\b/
+  ].some((pattern) => pattern.test(normalized));
+}
+
 function getCurrentUKDateAnswer() {
   return "Today is " + new Intl.DateTimeFormat("en-GB", {
     timeZone: "Europe/London",
@@ -808,6 +830,15 @@ function getCurrentUKDateAnswer() {
     month: "long",
     year: "numeric"
   }).format(new Date()) + ".";
+}
+
+function getCurrentUKTimeAnswer() {
+  return "It's " + new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true
+  }).format(new Date()) + " UK time.";
 }
 
 function tryCalculator(text) {
@@ -877,12 +908,20 @@ function tryCalculator(text) {
   }
 }
 
-// ---- Repetition detection + cutting ----
+// ---- Repetition / junk detection + cutting ----
 
-const CHAR_RUN = /(.)\1{5,}/;
+const JUNK_CHAR_RE = /[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+const CHAR_RUN = /(.)\1{5,}/u;
+// Same word 4+ times in a row: "Cam Cam Cam Cam"
+const REPEAT_TOKEN_RE = /(\b[\p{L}][\p{L}\p{N}']*\b)(?:\s+\1){3,}/iu;
+// 2–3 word phrase 3+ times in a row: "I am a I am a I am a"
+const REPEAT_PHRASE_RE = /(\b[\p{L}][\p{L}\p{N}']*\b(?:\s+[\p{L}][\p{L}\p{N}']*\b){1,2})(?:\s+\1){2,}/iu;
 
 function hasRunawayRepetition(text) {
+  if (JUNK_CHAR_RE.test(text)) return true;
   if (CHAR_RUN.test(text.slice(20))) return true;
+  if (REPEAT_TOKEN_RE.test(text)) return true;
+  if (REPEAT_PHRASE_RE.test(text)) return true;
 
   const words = text.toLowerCase().match(/\b[\p{L}\p{N}']+\b/gu) || [];
 
@@ -911,6 +950,15 @@ function hasRunawayRepetition(text) {
 
 function findRepeatCut(text) {
   let cut = Infinity;
+
+  const junk = JUNK_CHAR_RE.exec(text);
+  if (junk) cut = Math.min(cut, junk.index);
+
+  const token = REPEAT_TOKEN_RE.exec(text);
+  if (token) cut = Math.min(cut, token.index);
+
+  const phrase = REPEAT_PHRASE_RE.exec(text);
+  if (phrase) cut = Math.min(cut, phrase.index);
 
   const run = text.slice(20).match(CHAR_RUN);
   if (run) cut = Math.min(cut, 20 + run.index);
@@ -987,6 +1035,17 @@ function cleanOutput(text, userText) {
   out = stripRepetition(out);
 
   return out.trim();
+}
+
+function isCleanHistoryMessage(message) {
+  const content = String(message.content || "");
+  if (!content.trim()) return false;
+  if (message.error) return false;
+  if (JUNK_CHAR_RE.test(content)) return false;
+  if (CHAR_RUN.test(content.slice(20))) return false;
+  if (REPEAT_TOKEN_RE.test(content)) return false;
+  if (REPEAT_PHRASE_RE.test(content)) return false;
+  return true;
 }
 
 function isUsableDraft(text) {
@@ -1141,6 +1200,19 @@ async function generateReply({ regenerateIndex = null } = {}) {
     return;
   }
 
+  if (isTimeQuestion(lastUser.content)) {
+    currentChat.messages.push({
+      id: newId(),
+      role: "assistant",
+      content: getCurrentUKTimeAnswer(),
+      createdAt: Date.now()
+    });
+    renderMessages();
+    await saveChat();
+    progressEl.textContent = "Ready to chat.";
+    return;
+  }
+
   const mathAnswer = tryCalculator(lastUser.content);
   if (mathAnswer !== null && regenerateIndex === null) {
     currentChat.messages.push({
@@ -1213,7 +1285,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
 Your previous attempt was repetitive or unclear. Start over and answer the
 user's latest request directly with one short, clear answer. Do not repeat
-phrases or sentences. Do not make jokes or puns.`;
+words, phrases, or sentences. Do not make jokes or puns.`;
       }
 
       let text = "";
@@ -1235,14 +1307,17 @@ phrases or sentences. Do not make jokes or puns.`;
         text += chunk.choices?.[0]?.delta?.content || "";
 
         assistantMessage.content = text;
-        contentNode.innerHTML = safeMarkdown(text);
+        contentNode.innerHTML = safeMarkdown(cleanOutput(text, lastUser.content));
         messagesEl.scrollTop = messagesEl.scrollHeight;
 
         if (text.length >= limits.chars) {
           text = text.slice(0, limits.chars);
           break;
         }
-        if (hasRunawayRepetition(text)) break;
+        if (hasRunawayRepetition(text)) {
+          try { activeEngine.interruptGenerate?.(); } catch {}
+          break;
+        }
       }
 
       return text.trim();
@@ -1354,18 +1429,13 @@ async function sendMessage() {
   renderMessages();
   await saveChat();
 
-  if (/^(hi|hello|hey|helo|hiya|yo)[!. ]*$/i.test(text)) {
-    currentChat.messages.push(quickReply("Hello! How can I help?"));
-    renderMessages();
-    await saveChat();
-    return;
-  }
-
-  if (/^(what|huh|eh|hm+|wut|what\?)\??$/i.test(text)) {
-    currentChat.messages.push(quickReply("What would you like to know?"));
-    renderMessages();
-    await saveChat();
-    return;
+  for (const [pattern, reply] of SMALL_TALK) {
+    if (pattern.test(text)) {
+      currentChat.messages.push(quickReply(reply));
+      renderMessages();
+      await saveChat();
+      return;
+    }
   }
 
   await generateReply();
