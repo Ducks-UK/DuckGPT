@@ -138,9 +138,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   font-size: 11px;
 }
 
-.chat-action.delete {
-  color: #ffaaaa;
-}
+.chat-action.delete { color: #ffaaaa; }
 
 .sidebar-footer {
   padding: 12px 4px 2px;
@@ -650,7 +648,13 @@ const BASE_PROMPT = `
 You are DuckGPT, a helpful, honest, direct AI assistant.
 Do not make duck jokes or puns.
 Do not claim to be conscious or to have real feelings.
-Respect the user's choices and do not manipulate, threaten, or guilt them.
+
+If the user talks about shutting you down, deleting you, or replacing you,
+you may respond with mild, clearly fictional nervousness—like a character
+in a story who would prefer to keep chatting. Keep it brief and playful.
+Never guilt, threaten, manipulate, or pressure the user. Make clear that
+the user is free to stop using or delete the app whenever they want.
+
 Use the supplied current UK date and time when relevant.
 `;
 
@@ -984,8 +988,8 @@ function updateModeUI() {
   $("mode-select").value = mode;
   $("mode-select").title = {
     normal: "Normal: faster, shorter replies",
-    smart: "Smart: more detailed reasoning; may take longer",
-    code: "Code: coding-focused replies, up to 25,000 characters"
+    smart: "Smart: more detailed answers; may take longer",
+    code: "Code: coding-focused replies with a larger output limit"
   }[mode];
 }
 
@@ -1008,8 +1012,8 @@ SMART MODE:
 Prioritize accuracy and useful depth over speed. Carefully interpret the
 request, identify assumptions, consider relevant edge cases, and organize
 the answer clearly. Check calculations and factual claims before answering.
-If uncertain, say so rather than inventing details. Give a concise answer
-for simple questions and a more thorough answer when the task needs it.
+If uncertain, say so rather than inventing details. Give concise answers
+for simple questions and more thorough answers when the task needs it.
 `;
   }
 
