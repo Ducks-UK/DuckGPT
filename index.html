@@ -68,7 +68,6 @@ select:focus-visible {
 }
 
 .brand-mark { font-size: 25px; }
-
 .sidebar-actions { display: grid; gap: 8px; }
 
 button {
@@ -139,6 +138,13 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   color: var(--muted);
   font-size: 11px;
 }
+
+.sidebar-footer a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.sidebar-footer a:hover { text-decoration: underline; }
 
 .main {
   min-width: 0;
@@ -348,6 +354,22 @@ header {
   color: white;
 }
 
+.mode-toggle {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 7px 9px;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.mode-toggle.code-mode {
+  border-color: var(--accent);
+  background: #facc151a;
+  color: var(--accent);
+}
+
 .progress, .hint {
   min-height: 18px;
   margin-top: 7px;
@@ -444,6 +466,8 @@ header {
   .header-right .clock { display: none; }
   .settings-grid { grid-template-columns: 1fr; }
   .setting.full { grid-column: auto; }
+  .composer { gap: 5px; padding: 6px; }
+  .mode-toggle { padding: 6px; font-size: 11px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -468,7 +492,12 @@ header {
   <div class="section-title">Conversations</div>
   <div class="chat-list" id="chat-list" aria-label="Saved conversations"></div>
 
-  <div class="sidebar-footer">Chats and settings are stored in this browser.</div>
+  <div class="sidebar-footer">
+    Made by
+    <a href="https://www.youtube.com/@Ducks_UK"
+       target="_blank" rel="noopener noreferrer">Ducks_UK</a>
+    · Chats and settings are stored in this browser.
+  </div>
 </aside>
 
 <main class="main">
@@ -498,6 +527,9 @@ header {
 
       <textarea id="prompt" rows="1" aria-label="Message DuckGPT"
         placeholder="Message DuckGPT…"></textarea>
+
+      <button class="mode-toggle" id="mode-toggle" type="button"
+        aria-pressed="false" title="Switch to coding mode">Normal</button>
 
       <button class="icon-button send" id="send-button" type="submit"
         aria-label="Send message">➤</button>
@@ -763,7 +795,7 @@ async function createChat() {
 
 async function permanentlyDeleteChat(chat) {
   const confirmed = confirm(
-    `Permanently delete "${chat.title}"? This cannot be undone.`
+    `Delete "${chat.title}" permanently?\n\nChoose OK for Yes or Cancel for No.`
   );
 
   if (!confirmed) return;
@@ -818,7 +850,7 @@ async function renderChatLists() {
 
     menu.addEventListener("click", async () => {
       const action = prompt(
-        "Type RENAME to rename this chat, or DELETE to permanently delete it."
+        "Type RENAME to rename this chat, or DELETE to delete it."
       );
 
       if (action === null) return;
@@ -943,6 +975,16 @@ function setBusy(value) {
   $("new-chat").disabled = value;
 }
 
+function updateModeToggle() {
+  const button = $("mode-toggle");
+  button.textContent = settings.codingMode ? "Code" : "Normal";
+  button.classList.toggle("code-mode", settings.codingMode);
+  button.setAttribute("aria-pressed", String(settings.codingMode));
+  button.title = settings.codingMode
+    ? "Switch to normal mode"
+    : "Switch to coding mode";
+}
+
 function buildSystemPrompt() {
   let prompt = BASE_PROMPT;
 
@@ -1037,7 +1079,6 @@ function tryCalculator(text) {
   );
 
   if (sqrtMatch) return String(Math.sqrt(Number(sqrtMatch[1])));
-
   if (!/^[\d\s.+\-*/()%^]+$/.test(cleaned)) return null;
   if (!/\d\s*[+\-*/%^]\s*\d/.test(cleaned)) return null;
 
@@ -1596,6 +1637,7 @@ function settingsToUI() {
   $("coding-mode").checked = settings.codingMode;
   $("temperature").value = settings.temperature;
   $("temperature-value").value = settings.temperature;
+  updateModeToggle();
 }
 
 function uiToSettings() {
@@ -1608,6 +1650,7 @@ function uiToSettings() {
   settings.studyMode = $("study-mode").checked;
   settings.codingMode = $("coding-mode").checked;
   settings.temperature = Number($("temperature").value);
+  updateModeToggle();
 }
 
 async function saveSettings() {
@@ -1661,6 +1704,18 @@ function showSettings() {
 $("chat-form").addEventListener("submit", (event) => {
   event.preventDefault();
   sendMessage();
+});
+
+$("mode-toggle").addEventListener("click", async () => {
+  settings.codingMode = !settings.codingMode;
+  $("coding-mode").checked = settings.codingMode;
+  updateModeToggle();
+
+  if (db) {
+    await putRecord("settings", { key: "main", value: settings });
+  }
+
+  showToast(settings.codingMode ? "Coding mode on" : "Normal mode on");
 });
 
 $("stop-button").addEventListener("click", stopGeneration);
@@ -1722,6 +1777,15 @@ $("personality-select").addEventListener("change", () => {
 
 $("temperature").addEventListener("input", () => {
   $("temperature-value").value = $("temperature").value;
+});
+
+$("coding-mode").addEventListener("change", async () => {
+  settings.codingMode = $("coding-mode").checked;
+  updateModeToggle();
+
+  if (db) {
+    await putRecord("settings", { key: "main", value: settings });
+  }
 });
 
 $("mobile-chats").addEventListener("click", () => {
