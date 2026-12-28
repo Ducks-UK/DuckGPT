@@ -295,9 +295,9 @@ import { CreateMLCEngine } from
 
 // SETTINGS
 
-const MODEL = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
+const MODEL = "Llama-3.2-3B-Instruct-q4f16_1-MLC";
 const MAX_CHARACTERS = 2500;
-const MAX_TOKENS = 1200;
+const MAX_TOKENS = 300;
 
 const currentDate = new Date().toLocaleDateString("en-GB", {
   weekday: "long",
@@ -309,27 +309,20 @@ const currentDate = new Date().toLocaleDateString("en-GB", {
 // SYSTEM PROMPT
 
 const systemPrompt = `
-You are DuckGPT, an AI assistant running in a browser using WebLLM.
+You are DuckGPT, a concise and helpful AI assistant.
 
-STYLE:
-- Be neutral, helpful, and concise.
+Rules:
+- Answer the user's question directly.
+- Be neutral and clear.
 - Do not tell jokes unless the user explicitly asks for one.
 - Do not use sound effects, animal noises, stage directions, actions, or roleplay.
 - Do not describe yourself moving, making sounds, or having a body.
 - Use blank lines between paragraphs.
-- Use bullet points for lists when useful.
-- Give more detail when the user asks for it.
+- Use lists only when they make the answer clearer.
+- Do not invent facts. If unsure, say so.
+- Keep answers short unless the user asks for more detail.
 
-ACCURACY:
-- Do not invent facts.
-- If you do not know something, say so.
-- Calculate math carefully.
-- Do not invent dates or weekdays.
-- Do not present guesses as facts.
-
-DATE:
 Today is ${currentDate}.
-Use this date when answering questions about today.
 `;
 
 // VARIABLES
@@ -390,6 +383,8 @@ function formatMessage(element, text) {
   const formatted = text
     .replace(/\r\n/g, "\n")
     .trim();
+
+  if (!formatted) return;
 
   const lines = formatted.split("\n");
   let paragraph = [];
@@ -683,9 +678,9 @@ window.sendMessage = async function() {
 
     const stream = await engine.chat.completions.create({
       messages: history,
-      temperature: 0.3,
-      top_p: 0.85,
-      frequency_penalty: 0.7,
+      temperature: 0.2,
+      top_p: 0.8,
+      frequency_penalty: 0.1,
       max_tokens: MAX_TOKENS,
       stream: true
     });
@@ -693,10 +688,11 @@ window.sendMessage = async function() {
     let answer = "";
 
     for await (const chunk of stream) {
-      const content = chunk.choices[0]?.delta?.content || "";
+      const content = chunk.choices?.[0]?.delta?.content || "";
       answer += content;
 
-      formatMessage(reply, cleanResponse(answer));
+      const cleaned = cleanResponse(answer);
+      formatMessage(reply, cleaned || "Thinking...");
       messages.scrollTop = messages.scrollHeight;
 
       if (answer.length >= MAX_CHARACTERS) {
@@ -706,8 +702,8 @@ window.sendMessage = async function() {
 
     answer = cleanResponse(answer);
 
-    if (!answer) {
-      answer = "I couldn't generate an answer. Please try again.";
+    if (!answer.trim()) {
+      answer = "I didn't receive a response. Please try again.";
     }
 
     formatMessage(reply, answer);
