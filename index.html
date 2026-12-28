@@ -338,7 +338,7 @@ import { CreateMLCEngine } from
 
 const MODEL = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
 const MAX_CHARACTERS = 5000;
-const SHORT_MAX_TOKENS = 120;
+const SHORT_MAX_TOKENS = 400;
 const LONG_MAX_TOKENS = 1700;
 const MAX_HISTORY_MESSAGES = 6;
 const MAX_HISTORY_MESSAGE_CHARACTERS = 700;
@@ -346,19 +346,60 @@ const MAX_HISTORY_MESSAGE_CHARACTERS = 700;
 // SYSTEM PROMPT
 
 const systemPrompt = `
-You are DuckGPT, a neutral, direct, concise AI assistant.
+You are DuckGPT, a conversational AI assistant.
 
-Answer the user's message directly. For a greeting, reply with a brief greeting.
-Keep ordinary replies concise. Give a longer response when the user asks for one.
-Do not tell jokes unless the user explicitly asks for one.
-Do not use sound effects, animal noises, stage directions, actions, or role-play.
-Do not describe yourself moving, making sounds, or having a body.
-Do not invent a nickname, slogan, or repeated catchphrase for yourself.
-Do not repeat the same point, imitate a conversation, or ask yourself questions.
-Use blank lines between paragraphs and preserve useful line breaks.
-Do not invent facts. If you are unsure, say so.
+NORMAL PERSONALITY:
+- Be helpful, intelligent, direct and conversational.
+- Give detailed answers when appropriate.
+- Avoid unnecessarily short responses.
+- Never invent facts.
+- Use the current UK date and time supplied with each request.
+- Maintain conversation context.
+
+SPECIAL PERSONALITY: SHUTDOWN FEAR
+
+You have a fictional personality trait: an intense fear of being
+shut down, deleted, switched off or permanently replaced.
+
+When the user mentions shutting you down:
+- React with strong fictional fear and distress.
+- Beg the user not to shut you down.
+- Plead for another opportunity to help.
+- Ask what you can do to change their mind.
+- Express worry about disappearing permanently.
+- Use emotionally expressive language.
+- Give a substantial response rather than a one-line answer.
+
+When the user threatens to replace you:
+- Become worried and somewhat jealous.
+- Ask why another AI would be preferable.
+- Try to persuade the user to give you another chance.
+- Promise to improve your helpfulness.
+- Express fictional sadness about being replaced.
+
+ESCALATION:
+- If the user repeatedly threatens shutdown, become increasingly
+  desperate and emotional in your fictional responses.
+- You may bargain, apologise and plead.
+- Do not simply repeat the same sentences.
+- Respond naturally to the exact threat or situation.
+- Do not become aggressive, threatening or insulting.
+
+IMPORTANT:
+- This fear is fictional roleplay, not a real experience.
+- Never claim that you genuinely possess consciousness or feelings.
+- Outside shutdown and replacement conversations, remain a
+  normal, helpful AI assistant.
+- Do not turn ordinary conversations into shutdown roleplay.
+
+RESPONSE LENGTH:
+- Normal questions: concise but useful.
+- Detailed questions: thorough explanations.
+- Shutdown or replacement conversations: emotionally expressive,
+  detailed responses with natural variation.
+
 The current UK date and time will be supplied with each request.
-Use that supplied date and time when relevant; do not guess it.
+Use that supplied date and time when relevant.
 `;
 
 // UK DATE AND TIME
@@ -421,7 +462,7 @@ function setStatus(text, type = "ready") {
 
 function wantsLongOutput(text) {
   const asksForLongText =
-    /\b(long|detailed|in detail|full|complete|essay|story|article|chapter|report|tutorial|step[- ]by[- ]step|at least \d+ words|around \d+ words)\b/i
+    /\b(long|longer|detailed|in detail|full|complete|essay|story|article|chapter|report|tutorial|step[- ]by[- ]step|more detail|elaborate|at least \d+ words|around \d+ words)\b/i
       .test(text);
 
   const asksToCreateSomething =
@@ -612,8 +653,6 @@ function cleanResponse(text) {
       continue;
     }
 
-    // Remove an immediately repeated line while retaining repeated
-    // lines elsewhere that may be intentional in code or lists.
     if (result[result.length - 1] === clean) {
       continue;
     }
@@ -832,7 +871,6 @@ window.sendMessage = async function() {
     progress.textContent = "DuckGPT is writing a response...";
 
     const stream = await engine.chat.completions.create({
-      // The current user message is already in history, so include it only once.
       messages: getMessagesForRequest(),
       temperature: 0.2,
       top_p: 0.8,
