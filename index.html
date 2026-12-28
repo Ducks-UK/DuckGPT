@@ -49,7 +49,6 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
   outline: 2px solid #ffe66d;
   outline-offset: 2px;
 }
-
 .primary {
   border-color: var(--accent);
   background: var(--accent);
@@ -402,7 +401,7 @@ header {
       <div class="setting full">
         <label for="model-select">Supported local AI model</label>
         <select id="model-select"></select>
-        <small>Models run in your browser. Larger models may need more memory and may not run on every device.</small>
+        <small>Models run in your browser. Output quality depends on the selected model and device.</small>
       </div>
 
       <div class="setting full">
@@ -440,8 +439,8 @@ header {
       </div>
 
       <div class="setting">
-        <label for="temperature">Creativity <output id="temperature-value">0.3</output></label>
-        <input id="temperature" type="range" min="0" max="0.8" step="0.1" value="0.3">
+        <label for="temperature">Creativity <output id="temperature-value">0.1</output></label>
+        <input id="temperature" type="range" min="0" max="0.5" step="0.1" value="0.1">
       </div>
     </div>
 
@@ -467,43 +466,43 @@ import * as pdfjsLib from "https://esm.run/pdfjs-dist";
 
 const DB_NAME = "duckgpt-local";
 const DB_VERSION = 1;
-const MAX_REPEAT_COUNT = 3;
-const MAX_HISTORY_MESSAGES = 12;
+const MAX_HISTORY_MESSAGES = 8;
 const MAX_FILE_CHARS = 20000;
+const PREFERRED_MODEL = "Llama-3.2-3B-Instruct-q4f32_1-MLC";
 
 const MODE_LIMITS = {
-  normal: { chars: 3500, tokens: 700 },
-  smart: { chars: 6000, tokens: 1200 },
-  code: { chars: 8000, tokens: 1600 }
+  normal: { chars: 3000, tokens: 500 },
+  smart: { chars: 4500, tokens: 800 },
+  code: { chars: 6000, tokens: 1000 }
 };
 
 const BASE_PROMPT = `
-You are DuckGPT, a helpful, honest, direct assistant. Do not make duck
-jokes or puns. Do not claim to be conscious or to have real feelings.
-Answer the user's latest message directly. Do not add unrelated topics,
-invented personal details, roleplay, or unnecessary follow-up questions.
-Keep casual replies brief and natural.
+You are DuckGPT, a helpful, accurate, concise assistant.
+Answer the user's latest message directly. Keep casual conversation natural
+and brief. Do not repeat the question. Do not invent facts, personal details,
+or follow-up topics. Do not add the current date or time unless the user asks.
+Do not make duck jokes or puns. Do not claim to be conscious or to have feelings.
 
-If the user says they are doing well, respond naturally and briefly.
-Do not infer their emotions beyond what they said.
+When writing stories, use standard spelling, grammar, and punctuation.
+Before finishing, check the response for obvious spelling mistakes and repeated
+sentences. If uncertain about a fact, say so rather than guessing.
 
 CHESS:
 Help with rules, legal moves, notation, tactics, strategy, openings,
-endgames, puzzles, and game analysis. Explain why a move works. If the
-position is unclear, ask for FEN, PGN, or clarification. Do not invent
-a line or claim a move is legal without checking.
+endgames, puzzles, and game analysis. If a position is unclear, ask for FEN,
+PGN, or clarification. Do not claim a move is legal without checking.
 
 MINECRAFT:
 Help with Minecraft Java and Bedrock gameplay, crafting, blocks, mobs,
 biomes, redstone, commands, survival, building, servers, and troubleshooting.
 Keep editions distinct. Ask for edition and version when relevant.
-Do not invent recipes, commands, item IDs, or version features.
+Do not invent recipes, commands, IDs, or version features.
 
 FABRIC:
 Explain Fabric Loader, Fabric API, mod installation, compatibility,
 modpacks, crash reports, and troubleshooting. Ask for Minecraft version,
-loader version, mod list, and relevant log text when needed. Fabric mods
-are not automatically compatible with Forge or NeoForge.
+loader version, mod list, and relevant log text when needed.
+Fabric mods are not automatically compatible with Forge or NeoForge.
 
 JAVA AND JAR FILES:
 Explain Java, JAR files, command lines, classpaths, manifests, packaging,
@@ -516,9 +515,9 @@ verify current information, say so.
 
 const PERSONALITIES = {
   default: "",
-  friendly: "Use a warm, friendly tone, but stay direct and do not ramble.",
+  friendly: "Use a warm, friendly tone, while staying concise and relevant.",
   concise: "Keep answers brief unless the user asks for detail.",
-  teacher: "Explain patiently with simple steps and examples."
+  teacher: "Explain patiently using clear steps and examples."
 };
 
 const $ = (id) => document.getElementById(id);
@@ -542,7 +541,7 @@ let toastTimer;
 
 function defaultSettings() {
   return {
-    model: "",
+    model: PREFERRED_MODEL,
     personality: "default",
     customPersonality: "",
     searchEnabled: false,
@@ -550,7 +549,7 @@ function defaultSettings() {
     memory: "",
     studyMode: false,
     mode: "normal",
-    temperature: 0.3
+    temperature: 0.1
   };
 }
 
@@ -560,12 +559,10 @@ function openDatabase() {
 
     request.onupgradeneeded = () => {
       const database = request.result;
-
       if (!database.objectStoreNames.contains("chats")) {
         const store = database.createObjectStore("chats", { keyPath: "id" });
         store.createIndex("updatedAt", "updatedAt");
       }
-
       if (!database.objectStoreNames.contains("settings")) {
         database.createObjectStore("settings", { keyPath: "key" });
       }
@@ -665,7 +662,6 @@ async function renameChat(chat) {
 
 async function renderChatLists() {
   if (!db) return;
-
   const chats = (await getAllRecords("chats")) || [];
   chats.sort((a, b) => b.updatedAt - a.updatedAt);
   chatListEl.replaceChildren();
@@ -700,11 +696,8 @@ async function renderChatLists() {
 }
 
 function safeMarkdown(text) {
-  return DOMPurify.sanitize(marked.parse(text, {
-    gfm: true,
-    breaks: true,
-    async: false
-  }), {
+  const html = marked.parse(text, { gfm: true, breaks: true, async: false });
+  return DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: ["style", "iframe", "form", "input", "button"],
     FORBID_ATTR: ["style", "onerror", "onclick"]
@@ -772,7 +765,7 @@ function renderMessages() {
     return;
   }
 
-  currentChat.messages.forEach(addMessageNode);
+  currentChat.messages.forEach((message, index) => addMessageNode(message, index));
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
@@ -816,26 +809,17 @@ function buildSystemPrompt() {
   if (settings.studyMode) {
     prompt += "\n\nStudy mode: explain ideas in clear steps with examples.";
   }
-
   if (getMode() === "smart") {
-    prompt += "\n\nGive a careful, accurate answer. Be thorough only when useful.";
+    prompt += "\n\nBe careful and accurate. Include detail only when useful.";
   }
-
   if (getMode() === "code") {
     prompt += "\n\nFor coding requests, provide usable code and state assumptions.";
   }
-
   if (settings.memoryEnabled && settings.memory.trim()) {
     prompt += `\n\nSaved user context:\n${settings.memory.slice(0, 3000)}`;
   }
 
-  const date = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/London",
-    dateStyle: "full",
-    timeStyle: "short"
-  }).format(new Date());
-
-  return `${prompt}\n\nCurrent UK date and time: ${date}.`;
+  return prompt;
 }
 
 function buildRequestMessages() {
@@ -844,7 +828,7 @@ function buildRequestMessages() {
     { role: "system", content: buildSystemPrompt() },
     ...history.map((message) => ({
       role: message.role,
-      content: message.content.slice(-8000)
+      content: message.content.slice(-6000)
     }))
   ];
 }
@@ -947,39 +931,54 @@ function tryCalculator(text) {
 
 function hasRunawayRepetition(text) {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length < 45) return false;
+  if (words.length >= 36) {
+    const tail = words.slice(-10).join(" ");
+    let count = 0;
 
-  const tail = words.slice(-12).join(" ");
-  let count = 0;
+    for (let i = 0; i <= words.length - 10; i++) {
+      if (words.slice(i, i + 10).join(" ") === tail) count++;
+    }
 
-  for (let i = 0; i <= words.length - 12; i++) {
-    if (words.slice(i, i + 12).join(" ") === tail) count++;
+    if (count >= 3) return true;
   }
 
-  if (count >= MAX_REPEAT_COUNT) return true;
+  if (text.length >= 250) {
+    const sentences = text.match(/[^.!?]+[.!?]+/g) || [];
+    const recent = sentences.map((sentence) => sentence.trim()).filter(Boolean);
 
-  const weirdChars = (text.match(/[^\p{L}\p{N}\s.,!?'"():;_\-]/gu) || []).length;
-  return text.length > 500 && weirdChars / text.length > 0.18;
+    if (recent.length >= 3) {
+      const last = recent.at(-1).toLowerCase();
+      if (last.length > 20 && recent.filter((sentence) =>
+        sentence.toLowerCase() === last
+      ).length >= 3) return true;
+    }
+
+    const unusual = (text.match(/[^\p{L}\p{N}\s.,!?'"():;_\-]/gu) || []).length;
+    if (text.length > 500 && unusual / text.length > 0.15) return true;
+  }
+
+  return false;
+}
+
+function getAvailableModels() {
+  return prebuiltAppConfig.model_list || [];
 }
 
 function getPreferredModels() {
-  const all = prebuiltAppConfig.model_list || [];
-  const chatModels = all.filter((model) => /instruct|chat/i.test(model.model_id));
-
-  // Prefer instruction/chat models and avoid 1B models when alternatives exist.
-  const largerChatModels = chatModels.filter((model) =>
-    !/(?:^|[-_])1b(?:[-_]|$)/i.test(model.model_id)
-  );
-
-  return largerChatModels.length
-    ? largerChatModels
-    : chatModels.length
-      ? chatModels
-      : all;
+  const models = getAvailableModels();
+  const chatModels = models.filter((model) => /instruct|chat/i.test(model.model_id));
+  return chatModels.length ? chatModels : models;
 }
 
 function chooseDefaultModel() {
-  return getPreferredModels()[0]?.model_id || "";
+  const models = getPreferredModels();
+  const exact = models.find((model) => model.model_id === PREFERRED_MODEL);
+  if (exact) return exact.model_id;
+
+  const threeB = models.find((model) =>
+    /Llama-3\.2-3B-Instruct/i.test(model.model_id)
+  );
+  return threeB?.model_id || models[0]?.model_id || "";
 }
 
 function populateModelOptions() {
@@ -1011,7 +1010,6 @@ function populateModelOptions() {
 
 async function loadModel(modelId = settings.model) {
   if (!modelId) throw new Error("No supported model is available.");
-
   if (engine && engineModel === modelId) return engine;
 
   if (engine) {
@@ -1021,6 +1019,7 @@ async function loadModel(modelId = settings.model) {
   }
 
   setStatus("Loading model…", "loading");
+  $("settings-progress").textContent = `Loading ${modelId}…`;
 
   engine = await CreateMLCEngine(modelId, {
     initProgressCallback(report) {
@@ -1073,14 +1072,12 @@ async function readFile(file) {
     }).promise;
 
     let text = "";
-
     for (let pageNo = 1; pageNo <= pdf.numPages; pageNo++) {
       const page = await pdf.getPage(pageNo);
       const content = await page.getTextContent();
       text += content.items.map((item) => item.str || "").join(" ") + "\n";
       if (text.length >= MAX_FILE_CHARS) break;
     }
-
     return text.slice(0, MAX_FILE_CHARS);
   }
 
@@ -1104,7 +1101,6 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
   const lastUser = [...currentChat.messages].reverse()
     .find((message) => message.role === "user");
-
   if (!lastUser) return;
 
   if (isDateQuestion(lastUser.content)) {
@@ -1162,9 +1158,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
       if (results.length) {
         requestMessages[0].content += "\n\nWikipedia search results:\n" +
-          results.map((item) =>
-            `${item.title}\n${item.url}\n${item.extract}`
-          ).join("\n\n");
+          results.map((item) => `${item.title}\n${item.url}\n${item.extract}`).join("\n\n");
       }
     }
 
@@ -1194,9 +1188,10 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
     const stream = await activeEngine.chat.completions.create({
       messages: requestMessages,
-      temperature: Math.min(Number(settings.temperature), 0.5),
-      top_p: 0.85,
-      frequency_penalty: 0.8,
+      temperature: Math.min(Number(settings.temperature) || 0, 0.2),
+      top_p: 0.7,
+      frequency_penalty: 0,
+      presence_penalty: 0,
       max_tokens: limits.tokens,
       stream: true
     });
@@ -1245,8 +1240,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
     progressEl.textContent = "Ready to chat.";
     setStatus("Ready");
   } catch (error) {
-    const cancelled =
-      error?.name === "AbortError" || controller.signal.aborted;
+    const cancelled = error?.name === "AbortError" || controller.signal.aborted;
 
     if (assistantMessage) {
       if (assistantMessage.content.trim()) {
@@ -1366,7 +1360,6 @@ async function handleFiles(files) {
       showToast(error.message || `Could not read ${file.name}`);
     }
   }
-
   renderAttachmentList();
   progressEl.textContent = "Ready to chat.";
 }
@@ -1586,11 +1579,6 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-$("personality-select").addEventListener("change", () => {
-  $("custom-personality-wrap").hidden =
-    $("personality-select").value !== "custom";
-});
-
 function updateClock() {
   $("clock").textContent =
     new Intl.DateTimeFormat("en-GB", {
@@ -1603,23 +1591,12 @@ function updateClock() {
 async function init() {
   try {
     db = await openDatabase();
+    populateModelOptions();
 
-    const models = getPreferredModels();
-    const select = $("model-select");
-    select.replaceChildren();
-
-    for (const model of models) {
-      const option = document.createElement("option");
-      option.value = model.model_id;
-      option.textContent = model.model_id;
-      select.append(option);
-    }
-
-    if (!models.length) {
+    if (!$("model-select").value) {
       throw new Error("No supported WebLLM models were found.");
     }
 
-    select.value = chooseDefaultModel();
     await loadSettings();
 
     const chats = (await getAllRecords("chats")) || [];
