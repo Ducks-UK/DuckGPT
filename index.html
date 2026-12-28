@@ -110,6 +110,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   align-items: center;
   gap: 4px;
   margin: 3px 0;
+  padding: 3px;
   border-radius: 9px;
 }
 
@@ -126,11 +127,19 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   white-space: nowrap;
 }
 
-.chat-menu {
+.chat-actions {
+  display: flex;
   flex: 0 0 auto;
-  padding: 5px 8px;
-  border: 0;
-  background: transparent;
+  gap: 3px;
+}
+
+.chat-action {
+  padding: 5px 7px;
+  font-size: 11px;
+}
+
+.chat-action.delete {
+  color: #ffaaaa;
 }
 
 .sidebar-footer {
@@ -315,7 +324,7 @@ header {
 .composer {
   display: flex;
   align-items: flex-end;
-  gap: 7px;
+  gap: 6px;
   padding: 8px;
   border: 1px solid #41424a;
   border-radius: 16px;
@@ -354,20 +363,16 @@ header {
   color: white;
 }
 
-.mode-toggle {
-  flex: 0 0 auto;
+.mode-select {
+  min-width: 90px;
+  height: 40px;
   align-self: center;
-  padding: 7px 9px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
   border-radius: 9px;
-  color: var(--muted);
+  background: #17181d;
+  color: var(--text);
   font-size: 12px;
-  white-space: nowrap;
-}
-
-.mode-toggle.code-mode {
-  border-color: var(--accent);
-  background: #facc151a;
-  color: var(--accent);
 }
 
 .progress, .hint {
@@ -466,8 +471,10 @@ header {
   .header-right .clock { display: none; }
   .settings-grid { grid-template-columns: 1fr; }
   .setting.full { grid-column: auto; }
-  .composer { gap: 5px; padding: 6px; }
-  .mode-toggle { padding: 6px; font-size: 11px; }
+  .composer { gap: 4px; padding: 6px; }
+  .mode-select { min-width: 75px; padding-inline: 5px; font-size: 11px; }
+  .chat-actions { flex-direction: column; }
+  .chat-action { padding: 4px 6px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -528,8 +535,12 @@ header {
       <textarea id="prompt" rows="1" aria-label="Message DuckGPT"
         placeholder="Message DuckGPT…"></textarea>
 
-      <button class="mode-toggle" id="mode-toggle" type="button"
-        aria-pressed="false" title="Switch to coding mode">Normal</button>
+      <select class="mode-select" id="mode-select"
+        aria-label="Response mode" title="Choose response mode">
+        <option value="normal">Normal</option>
+        <option value="smart">Smart</option>
+        <option value="code">Code</option>
+      </select>
 
       <button class="icon-button send" id="send-button" type="submit"
         aria-label="Send message">➤</button>
@@ -554,7 +565,7 @@ header {
       <div class="setting full">
         <label for="model-select">Local AI model</label>
         <select id="model-select"></select>
-        <small>Models download to your browser when selected. Large models need more memory and storage.</small>
+        <small>Models download to your browser when selected. Larger models may need more memory and storage.</small>
       </div>
 
       <div class="setting full">
@@ -593,11 +604,6 @@ header {
       </div>
 
       <div class="setting">
-        <label><input type="checkbox" id="coding-mode"> Coding mode (up to 25,000 characters)</label>
-        <small>Long output depends on model token limits and available browser memory.</small>
-      </div>
-
-      <div class="setting">
         <label for="temperature">Creativity <output id="temperature-value">0.4</output></label>
         <input id="temperature" type="range" min="0" max="1" step="0.1" value="0.4">
       </div>
@@ -629,10 +635,11 @@ import * as pdfjsLib from
 const DB_NAME = "duckgpt-local";
 const DB_VERSION = 1;
 
-const NORMAL_REPLY_CHARS = 5000;
-const CODING_REPLY_CHARS = 25000;
-const NORMAL_MAX_TOKENS = 700;
-const CODING_MAX_TOKENS = 8192;
+const MODE_LIMITS = {
+  normal: { chars: 5000, tokens: 700 },
+  smart: { chars: 12000, tokens: 3072 },
+  code: { chars: 25000, tokens: 8192 }
+};
 
 const MAX_REPEAT_COUNT = 3;
 const MAX_HISTORY_MESSAGES = 16;
@@ -643,11 +650,7 @@ const BASE_PROMPT = `
 You are DuckGPT, a helpful, honest, direct AI assistant.
 Do not make duck jokes or puns.
 Do not claim to be conscious or to have real feelings.
-
-If the user mentions shutting you down or replacing you, you may respond
-as a fictional character who feels worried. Keep it clearly fictional.
-Do not manipulate, threaten, guilt, or pressure the user. Respect their choice.
-
+Respect the user's choices and do not manipulate, threaten, or guilt them.
 Use the supplied current UK date and time when relevant.
 `;
 
@@ -686,7 +689,7 @@ function defaultSettings() {
     memoryEnabled: false,
     memory: "",
     studyMode: false,
-    codingMode: false,
+    mode: "normal",
     temperature: 0.4
   };
 }
@@ -767,7 +770,6 @@ function makeChat() {
 
 async function saveChat() {
   if (!currentChat) return;
-
   currentChat.updatedAt = Date.now();
   await putRecord("chats", currentChat);
   await renderChatLists();
@@ -785,7 +787,6 @@ async function loadChat(chatId) {
 
 async function createChat() {
   if (busy) return;
-
   currentChat = makeChat();
   currentChatId = currentChat.id;
   await saveChat();
@@ -795,7 +796,7 @@ async function createChat() {
 
 async function permanentlyDeleteChat(chat) {
   const confirmed = confirm(
-    `Delete "${chat.title}" permanently?\n\nChoose OK for Yes or Cancel for No.`
+    `Delete "${chat.title}" permanently?\n\nYes = delete · No = keep it`
   );
 
   if (!confirmed) return;
@@ -814,7 +815,7 @@ async function permanentlyDeleteChat(chat) {
 }
 
 async function renameChat(chat) {
-  const newName = prompt("New conversation name:", chat.title);
+  const newName = prompt("Rename conversation:", chat.title);
   if (!newName?.trim()) return;
 
   chat.title = newName.trim().slice(0, 100);
@@ -843,26 +844,23 @@ async function renderChatLists() {
     open.title = chat.title || "Untitled conversation";
     open.addEventListener("click", () => loadChat(chat.id));
 
-    const menu = document.createElement("button");
-    menu.className = "chat-menu";
-    menu.textContent = "⋯";
-    menu.setAttribute("aria-label", `Options for ${chat.title}`);
+    const actions = document.createElement("div");
+    actions.className = "chat-actions";
 
-    menu.addEventListener("click", async () => {
-      const action = prompt(
-        "Type RENAME to rename this chat, or DELETE to delete it."
-      );
+    const rename = document.createElement("button");
+    rename.className = "chat-action";
+    rename.textContent = "Rename";
+    rename.setAttribute("aria-label", `Rename ${chat.title}`);
+    rename.addEventListener("click", () => renameChat(chat));
 
-      if (action === null) return;
+    const remove = document.createElement("button");
+    remove.className = "chat-action delete";
+    remove.textContent = "Delete";
+    remove.setAttribute("aria-label", `Delete ${chat.title}`);
+    remove.addEventListener("click", () => permanentlyDeleteChat(chat));
 
-      if (action.trim().toUpperCase() === "DELETE") {
-        await permanentlyDeleteChat(chat);
-      } else if (action.trim().toUpperCase() === "RENAME") {
-        await renameChat(chat);
-      }
-    });
-
-    row.append(open, menu);
+    actions.append(rename, remove);
+    row.append(open, actions);
     chatListEl.append(row);
   }
 }
@@ -975,14 +973,20 @@ function setBusy(value) {
   $("new-chat").disabled = value;
 }
 
-function updateModeToggle() {
-  const button = $("mode-toggle");
-  button.textContent = settings.codingMode ? "Code" : "Normal";
-  button.classList.toggle("code-mode", settings.codingMode);
-  button.setAttribute("aria-pressed", String(settings.codingMode));
-  button.title = settings.codingMode
-    ? "Switch to normal mode"
-    : "Switch to coding mode";
+function getMode() {
+  return ["normal", "smart", "code"].includes(settings.mode)
+    ? settings.mode
+    : "normal";
+}
+
+function updateModeUI() {
+  const mode = getMode();
+  $("mode-select").value = mode;
+  $("mode-select").title = {
+    normal: "Normal: faster, shorter replies",
+    smart: "Smart: more detailed reasoning; may take longer",
+    code: "Code: coding-focused replies, up to 25,000 characters"
+  }[mode];
 }
 
 function buildSystemPrompt() {
@@ -998,16 +1002,26 @@ function buildSystemPrompt() {
     prompt += "\n\nStudy mode: teach with clear steps, ask useful questions, and help the user understand.";
   }
 
-  if (settings.codingMode) {
+  if (getMode() === "smart") {
+    prompt += `
+SMART MODE:
+Prioritize accuracy and useful depth over speed. Carefully interpret the
+request, identify assumptions, consider relevant edge cases, and organize
+the answer clearly. Check calculations and factual claims before answering.
+If uncertain, say so rather than inventing details. Give a concise answer
+for simple questions and a more thorough answer when the task needs it.
+`;
+  }
+
+  if (getMode() === "code") {
     prompt += `
 CODING MODE:
 Act as a skilled software development assistant across programming
 languages, frameworks, debugging, testing, and software design.
-Give complete, usable code when requested. Preserve the user's existing
-requirements and explain important assumptions. Check code for likely
-syntax errors, security issues, and edge cases. Never claim code was
-tested unless it actually was. If a request depends on missing information,
-ask a focused question or state your assumption.
+Give complete, usable code when requested. Preserve the user's requirements.
+Explain important assumptions. Check code for likely syntax errors,
+security issues, and edge cases. Never claim code was tested unless it was.
+If important details are missing, ask a focused question or state assumptions.
 `;
   }
 
@@ -1281,6 +1295,9 @@ async function generateReply({ regenerateIndex = null } = {}) {
   const runId = ++generationId;
   const controller = new AbortController();
   generationController = controller;
+  const mode = getMode();
+  const limits = MODE_LIMITS[mode];
+
   setBusy(true);
   setStatus("Preparing…", "loading");
 
@@ -1357,17 +1374,21 @@ async function generateReply({ regenerateIndex = null } = {}) {
     const contentNode = assistantNode.querySelector(".message-content");
 
     setStatus("Generating…", "loading");
-    progressEl.textContent = "Generating locally in your browser…";
+    progressEl.textContent = mode === "smart"
+      ? "Smart mode is working; this may take longer…"
+      : mode === "code"
+        ? "Generating coding response locally…"
+        : "Generating locally in your browser…";
 
     const stream = await activeEngine.chat.completions.create({
       messages: requestMessages,
-      temperature: Number(settings.temperature),
-      top_p: 0.8,
-      frequency_penalty: 1.15,
-      presence_penalty: 0.2,
-      max_tokens: settings.codingMode
-        ? CODING_MAX_TOKENS
-        : NORMAL_MAX_TOKENS,
+      temperature: mode === "smart"
+        ? Math.min(Number(settings.temperature), 0.35)
+        : Number(settings.temperature),
+      top_p: mode === "smart" ? 0.9 : 0.8,
+      frequency_penalty: 1.05,
+      presence_penalty: 0.15,
+      max_tokens: limits.tokens,
       stream: true
     });
 
@@ -1383,13 +1404,9 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
       assistantMessage.content += piece;
 
-      const replyLimit = settings.codingMode
-        ? CODING_REPLY_CHARS
-        : NORMAL_REPLY_CHARS;
-
-      if (assistantMessage.content.length >= replyLimit) {
+      if (assistantMessage.content.length >= limits.chars) {
         assistantMessage.content =
-          assistantMessage.content.slice(0, replyLimit);
+          assistantMessage.content.slice(0, limits.chars);
         break;
       }
 
@@ -1634,10 +1651,9 @@ function settingsToUI() {
   $("memory-enabled").checked = settings.memoryEnabled;
   $("memory-input").value = settings.memory;
   $("study-mode").checked = settings.studyMode;
-  $("coding-mode").checked = settings.codingMode;
   $("temperature").value = settings.temperature;
   $("temperature-value").value = settings.temperature;
-  updateModeToggle();
+  updateModeUI();
 }
 
 function uiToSettings() {
@@ -1648,9 +1664,8 @@ function uiToSettings() {
   settings.memoryEnabled = $("memory-enabled").checked;
   settings.memory = $("memory-input").value.slice(0, 5000);
   settings.studyMode = $("study-mode").checked;
-  settings.codingMode = $("coding-mode").checked;
   settings.temperature = Number($("temperature").value);
-  updateModeToggle();
+  settings.mode = $("mode-select").value;
 }
 
 async function saveSettings() {
@@ -1662,7 +1677,13 @@ async function saveSettings() {
 
 async function loadSettings() {
   const record = await getRecord("settings", "main");
-  settings = { ...defaultSettings(), ...(record?.value || {}) };
+  const saved = record?.value || {};
+
+  settings = { ...defaultSettings(), ...saved };
+
+  // Migrate the previous codingMode checkbox setting.
+  if (!saved.mode && saved.codingMode) settings.mode = "code";
+
   settingsToUI();
 }
 
@@ -1706,16 +1727,21 @@ $("chat-form").addEventListener("submit", (event) => {
   sendMessage();
 });
 
-$("mode-toggle").addEventListener("click", async () => {
-  settings.codingMode = !settings.codingMode;
-  $("coding-mode").checked = settings.codingMode;
-  updateModeToggle();
+$("mode-select").addEventListener("change", async () => {
+  settings.mode = $("mode-select").value;
+  updateModeUI();
 
   if (db) {
     await putRecord("settings", { key: "main", value: settings });
   }
 
-  showToast(settings.codingMode ? "Coding mode on" : "Normal mode on");
+  const labels = {
+    normal: "Normal mode selected",
+    smart: "Smart mode selected; replies may take longer",
+    code: "Code mode selected"
+  };
+
+  showToast(labels[settings.mode] || labels.normal);
 });
 
 $("stop-button").addEventListener("click", stopGeneration);
@@ -1777,15 +1803,6 @@ $("personality-select").addEventListener("change", () => {
 
 $("temperature").addEventListener("input", () => {
   $("temperature-value").value = $("temperature").value;
-});
-
-$("coding-mode").addEventListener("change", async () => {
-  settings.codingMode = $("coding-mode").checked;
-  updateModeToggle();
-
-  if (db) {
-    await putRecord("settings", { key: "main", value: settings });
-  }
 });
 
 $("mobile-chats").addEventListener("click", () => {
