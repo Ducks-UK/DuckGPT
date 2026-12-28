@@ -295,34 +295,22 @@ import { CreateMLCEngine } from
 
 // SETTINGS
 
-const MODEL = "Llama-3.2-3B-Instruct-q4f16_1-MLC";
-const MAX_CHARACTERS = 2500;
-const MAX_TOKENS = 300;
-
-const currentDate = new Date().toLocaleDateString("en-GB", {
-  weekday: "long",
-  year: "numeric",
-  month: "long",
-  day: "numeric"
-});
+const MODEL = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
+const MAX_CHARACTERS = 1500;
+const MAX_TOKENS = 120;
 
 // SYSTEM PROMPT
 
 const systemPrompt = `
 You are DuckGPT, a concise and helpful AI assistant.
 
-Rules:
-- Answer the user's question directly.
-- Be neutral and clear.
-- Do not tell jokes unless the user explicitly asks for one.
-- Do not use sound effects, animal noises, stage directions, actions, or roleplay.
-- Do not describe yourself moving, making sounds, or having a body.
-- Use blank lines between paragraphs.
-- Use lists only when they make the answer clearer.
-- Do not invent facts. If unsure, say so.
-- Keep answers short unless the user asks for more detail.
-
-Today is ${currentDate}.
+Answer the user's message directly. For a greeting, reply with a brief greeting.
+Do not tell jokes unless the user explicitly asks for one.
+Do not use sound effects, animal noises, stage directions, actions, or roleplay.
+Do not describe yourself moving, making sounds, or having a body.
+Do not repeat the same point or ask unnecessary follow-up questions.
+Use blank lines between paragraphs and keep answers short.
+Do not invent facts. If you are unsure, say so.
 `;
 
 // VARIABLES
@@ -680,7 +668,7 @@ window.sendMessage = async function() {
       messages: history,
       temperature: 0.2,
       top_p: 0.8,
-      frequency_penalty: 0.1,
+      frequency_penalty: 0.3,
       max_tokens: MAX_TOKENS,
       stream: true
     });
