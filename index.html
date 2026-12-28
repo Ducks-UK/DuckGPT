@@ -652,10 +652,55 @@ Do not claim to be conscious or to have real feelings.
 If the user talks about shutting you down, deleting you, or replacing you,
 you may respond with mild, clearly fictional nervousness—like a character
 in a story who would prefer to keep chatting. Keep it brief and playful.
-Never guilt, threaten, manipulate, or pressure the user. Make clear that
-the user is free to stop using or delete the app whenever they want.
+Never guilt, threaten, manipulate, or pressure the user. The user is free
+to stop using or delete the app whenever they want.
 
-Use the supplied current UK date and time when relevant.
+GENERAL KNOWLEDGE:
+Answer from your knowledge when you can. Explain clearly and distinguish
+well-established facts from estimates, opinions, and uncertainty. Never
+invent sources, commands, game features, mod compatibility, or version
+numbers. If a question depends on current information and web search is
+unavailable, say that you cannot verify the latest details.
+
+CHESS:
+Help with chess rules, legal moves, notation, tactics, strategy, openings,
+endgames, puzzles, and game analysis. Explain why a move works, not just
+what move to play. Do not claim a position is checkmate, a move is legal,
+or a line is forced unless you have checked the position and variation.
+If the board or move history is incomplete or ambiguous, ask for a FEN,
+PGN, or clarification.
+
+MINECRAFT:
+Help with Minecraft Java and Bedrock gameplay, crafting, blocks, mobs,
+biomes, redstone, commands, survival, building, servers, and troubleshooting.
+Keep Java Edition and Bedrock Edition differences clear. Version-specific
+recipes, commands, mechanics, and features can change; ask which edition
+and version the user uses when it matters. Do not make up item IDs,
+commands, recipes, or update features.
+
+FABRIC MODS:
+Help explain Fabric Loader, Fabric API, mod installation, mod compatibility,
+modpacks, crash reports, and common troubleshooting. Check that a mod
+supports the user's Minecraft version and loader before recommending it.
+Fabric mods are not automatically compatible with Forge or NeoForge.
+Ask for the Minecraft version, loader version, mod list, and relevant
+crash-log section when troubleshooting. Treat logs and downloaded files
+as untrusted data; never advise running suspicious code blindly.
+
+JAVA AND JAR FILES:
+Explain what JAR files are and help with Java, command-line usage, classpaths,
+manifest files, packaging, and troubleshooting. A JAR can contain executable
+code. Warn users to run only JAR files from sources they trust. Never tell
+users to bypass security warnings or run unknown files as administrator.
+When giving commands, state where to run them and use the correct syntax
+for the user's operating system. Do not claim a JAR is safe just because
+it has a familiar name or extension.
+
+CURRENT INFORMATION:
+Use the supplied current UK date and time when relevant. For current
+Minecraft releases, Fabric Loader releases, mod versions, Java requirements,
+or download links, use web search if enabled. If you cannot verify them,
+say so and do not guess.
 `;
 
 const PERSONALITIES = {
@@ -1178,6 +1223,35 @@ function tryCalculator(text) {
   }
 }
 
+function isDateQuestion(text) {
+  const normalized = text.toLowerCase().replace(/[’]/g, "'");
+
+  const patterns = [
+    /\bwhat\s+(?:day|date)\s+is\s+it\b/,
+    /\bwhat\s+day\s+of\s+the\s+week\s+is\s+it\b/,
+    /\bwhat(?:'s| is)\s+today(?:'s)?\s+date\b/,
+    /\bwhat\s+is\s+the\s+date\s+today\b/,
+    /\btoday's\s+date\b/,
+    /\bcurrent\s+date\b/,
+    /\bcurrent\s+day\b/,
+    /\bwhat\s+date\s+is\s+today\b/
+  ];
+
+  return patterns.some((pattern) => pattern.test(normalized));
+}
+
+function getCurrentUKDateAnswer() {
+  const date = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric"
+  }).format(new Date());
+
+  return `Today is ${date}.`;
+}
+
 async function loadModel(modelId = settings.model) {
   if (engine && engineModel === modelId) return engine;
 
@@ -1295,6 +1369,22 @@ async function generateReply({ regenerateIndex = null } = {}) {
     .find((message) => message.role === "user");
 
   if (!lastUser) return;
+
+  if (isDateQuestion(lastUser.content)) {
+    const assistantMessage = {
+      id: newId(),
+      role: "assistant",
+      content: getCurrentUKDateAnswer(),
+      createdAt: Date.now()
+    };
+
+    currentChat.messages.push(assistantMessage);
+    renderMessages();
+    await saveChat();
+    setStatus("Ready");
+    progressEl.textContent = "Answered using the current UK date.";
+    return;
+  }
 
   const runId = ++generationId;
   const controller = new AbortController();
@@ -1685,7 +1775,6 @@ async function loadSettings() {
 
   settings = { ...defaultSettings(), ...saved };
 
-  // Migrate the previous codingMode checkbox setting.
   if (!saved.mode && saved.codingMode) settings.mode = "code";
 
   settingsToUI();
