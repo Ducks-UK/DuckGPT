@@ -468,9 +468,6 @@ header {
   <div class="section-title">Conversations</div>
   <div class="chat-list" id="chat-list" aria-label="Saved conversations"></div>
 
-  <div class="section-title">Recently deleted</div>
-  <div class="chat-list" id="trash-list" aria-label="Deleted conversations"></div>
-
   <div class="sidebar-footer">Chats and settings are stored in this browser.</div>
 </aside>
 
@@ -564,7 +561,8 @@ header {
       </div>
 
       <div class="setting">
-        <label><input type="checkbox" id="coding-mode"> Coding mode</label>
+        <label><input type="checkbox" id="coding-mode"> Coding mode (up to 25,000 characters)</label>
+        <small>Long output depends on model token limits and available browser memory.</small>
       </div>
 
       <div class="setting">
@@ -598,7 +596,12 @@ import * as pdfjsLib from
 
 const DB_NAME = "duckgpt-local";
 const DB_VERSION = 1;
-const MAX_REPLY_CHARS = 5000;
+
+const NORMAL_REPLY_CHARS = 5000;
+const CODING_REPLY_CHARS = 25000;
+const NORMAL_MAX_TOKENS = 700;
+const CODING_MAX_TOKENS = 8192;
+
 const MAX_REPEAT_COUNT = 3;
 const MAX_HISTORY_MESSAGES = 16;
 const MAX_FILE_CHARS = 30000;
@@ -629,7 +632,6 @@ const promptBox = $("prompt");
 const progressEl = $("progress");
 const statusEl = $("status");
 const chatListEl = $("chat-list");
-const trashListEl = $("trash-list");
 
 let db;
 let settings = defaultSettings();
@@ -710,6 +712,10 @@ function getAllRecords(store) {
   return dbRequest(store, "readonly", (objectStore) => objectStore.getAll());
 }
 
+function deleteChatRecord(chatId) {
+  return dbRequest("chats", "readwrite", (store) => store.delete(chatId));
+}
+
 function newId() {
   return crypto.randomUUID?.() ||
     `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -723,7 +729,6 @@ function makeChat() {
     title: "New conversation",
     createdAt: now,
     updatedAt: now,
-    deletedAt: null,
     messages: []
   };
 }
@@ -738,7 +743,7 @@ async function saveChat() {
 
 async function loadChat(chatId) {
   const chat = await getRecord("chats", chatId);
-  if (!chat || chat.deletedAt) return;
+  if (!chat) return;
 
   currentChat = chat;
   currentChatId = chat.id;
@@ -756,14 +761,44 @@ async function createChat() {
   promptBox.focus();
 }
 
+async function permanentlyDeleteChat(chat) {
+  const confirmed = confirm(
+    `Permanently delete "${chat.title}"? This cannot be undone.`
+  );
+
+  if (!confirmed) return;
+
+  await deleteChatRecord(chat.id);
+
+  if (currentChatId === chat.id) {
+    currentChat = null;
+    currentChatId = null;
+    renderMessages();
+    await createChat();
+  }
+
+  await renderChatLists();
+  showToast("Conversation permanently deleted");
+}
+
+async function renameChat(chat) {
+  const newName = prompt("New conversation name:", chat.title);
+  if (!newName?.trim()) return;
+
+  chat.title = newName.trim().slice(0, 100);
+  chat.updatedAt = Date.now();
+  await putRecord("chats", chat);
+
+  if (currentChatId === chat.id) currentChat = chat;
+  await renderChatLists();
+}
+
 async function renderChatLists() {
   if (!db) return;
 
   const chats = (await getAllRecords("chats")) || [];
   chats.sort((a, b) => b.updatedAt - a.updatedAt);
-
   chatListEl.replaceChildren();
-  trashListEl.replaceChildren();
 
   for (const chat of chats) {
     const row = document.createElement("div");
@@ -774,58 +809,24 @@ async function renderChatLists() {
     open.className = "chat-open";
     open.textContent = chat.title || "Untitled conversation";
     open.title = chat.title || "Untitled conversation";
+    open.addEventListener("click", () => loadChat(chat.id));
 
     const menu = document.createElement("button");
     menu.className = "chat-menu";
     menu.textContent = "⋯";
-    menu.setAttribute(
-      "aria-label",
-      chat.deletedAt ? "Restore conversation" : "Conversation options"
-    );
-
-    if (chat.deletedAt) {
-      open.disabled = true;
-      menu.title = "Restore conversation";
-
-      menu.addEventListener("click", async () => {
-        chat.deletedAt = null;
-        chat.updatedAt = Date.now();
-        await putRecord("chats", chat);
-        await renderChatLists();
-        showToast("Conversation restored");
-      });
-
-      row.append(open, menu);
-      trashListEl.append(row);
-      continue;
-    }
-
-    open.addEventListener("click", () => loadChat(chat.id));
+    menu.setAttribute("aria-label", `Options for ${chat.title}`);
 
     menu.addEventListener("click", async () => {
-      const choice = prompt(
-        "Type a new name to rename this chat, or type DELETE to move it to Recently deleted."
+      const action = prompt(
+        "Type RENAME to rename this chat, or DELETE to permanently delete it."
       );
 
-      if (choice === null) return;
+      if (action === null) return;
 
-      if (choice.trim().toUpperCase() === "DELETE") {
-        chat.deletedAt = Date.now();
-        await putRecord("chats", chat);
-
-        if (currentChatId === chat.id) {
-          currentChat = null;
-          currentChatId = null;
-          renderMessages();
-        }
-
-        await renderChatLists();
-        showToast("Moved to Recently deleted");
-      } else if (choice.trim()) {
-        chat.title = choice.trim().slice(0, 100);
-        chat.updatedAt = Date.now();
-        await putRecord("chats", chat);
-        await renderChatLists();
+      if (action.trim().toUpperCase() === "DELETE") {
+        await permanentlyDeleteChat(chat);
+      } else if (action.trim().toUpperCase() === "RENAME") {
+        await renameChat(chat);
       }
     });
 
@@ -913,7 +914,10 @@ function renderMessages() {
     return;
   }
 
-  currentChat.messages.forEach((message, index) => addMessageNode(message, index));
+  currentChat.messages.forEach((message, index) => {
+    addMessageNode(message, index);
+  });
+
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
@@ -953,7 +957,16 @@ function buildSystemPrompt() {
   }
 
   if (settings.codingMode) {
-    prompt += "\n\nCoding mode: prioritize correct, secure, maintainable code. Explain assumptions and provide runnable examples when useful.";
+    prompt += `
+CODING MODE:
+Act as a skilled software development assistant across programming
+languages, frameworks, debugging, testing, and software design.
+Give complete, usable code when requested. Preserve the user's existing
+requirements and explain important assumptions. Check code for likely
+syntax errors, security issues, and edge cases. Never claim code was
+tested unless it actually was. If a request depends on missing information,
+ask a focused question or state your assumption.
+`;
   }
 
   if (settings.memoryEnabled && settings.memory.trim()) {
@@ -982,7 +995,10 @@ function buildRequestMessages() {
 function hasRunawayRepetition(text) {
   const normalized = text.toLowerCase().replace(/\s+/g, " ").trim();
   const sentences = normalized.match(/[^.!?]+[.!?]?/g) || [];
-  const recent = sentences.map((sentence) => sentence.trim()).filter(Boolean).slice(-12);
+  const recent = sentences
+    .map((sentence) => sentence.trim())
+    .filter(Boolean)
+    .slice(-12);
 
   if (recent.length >= MAX_REPEAT_COUNT) {
     const last = recent.at(-1);
@@ -990,8 +1006,8 @@ function hasRunawayRepetition(text) {
     if (last.length > 20 && repeats >= MAX_REPEAT_COUNT) return true;
   }
 
-  // Detect a repeated phrase even when the model omits punctuation.
   const words = normalized.split(/\s+/).filter(Boolean);
+
   for (let size = 5; size <= 18; size++) {
     if (words.length < size * MAX_REPEAT_COUNT) continue;
 
@@ -1016,7 +1032,10 @@ function tryCalculator(text) {
     .replace(/[?=]/g, "")
     .trim();
 
-  const sqrtMatch = cleaned.match(/^(?:sqrt|square root of)\s*\(?\s*(\d+(?:\.\d+)?)\s*\)?$/);
+  const sqrtMatch = cleaned.match(
+    /^(?:sqrt|square root of)\s*\(?\s*(\d+(?:\.\d+)?)\s*\)?$/
+  );
+
   if (sqrtMatch) return String(Math.sqrt(Number(sqrtMatch[1])));
 
   if (!/^[\d\s.+\-*/()%^]+$/.test(cleaned)) return null;
@@ -1047,10 +1066,12 @@ function tryCalculator(text) {
 
   function power() {
     let value = primary();
+
     if (tokens[position] === "^") {
       position++;
       value **= power();
     }
+
     return value;
   }
 
@@ -1087,7 +1108,11 @@ function tryCalculator(text) {
 
   try {
     const result = sum();
-    if (position !== tokens.length || !Number.isFinite(result)) return null;
+
+    if (position !== tokens.length || !Number.isFinite(result)) {
+      return null;
+    }
+
     return Number(result.toPrecision(12)).toLocaleString("en-GB");
   } catch {
     return null;
@@ -1152,13 +1177,18 @@ async function searchWeb(query, signal) {
 
 async function extractPdf(file, signal) {
   const bytes = await file.arrayBuffer();
-  if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
+
+  if (signal.aborted) {
+    throw new DOMException("Cancelled", "AbortError");
+  }
 
   const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
   let text = "";
 
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
-    if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
+    if (signal.aborted) {
+      throw new DOMException("Cancelled", "AbortError");
+    }
 
     const page = await pdf.getPage(pageNumber);
     const content = await page.getTextContent();
@@ -1175,7 +1205,10 @@ async function readFile(file) {
     throw new Error(`${file.name} is over the 20 MB limit.`);
   }
 
-  if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
+  if (
+    file.type === "application/pdf" ||
+    file.name.toLowerCase().endsWith(".pdf")
+  ) {
     return extractPdf(file, new AbortController().signal);
   }
 
@@ -1198,7 +1231,8 @@ async function generateReply({ regenerateIndex = null } = {}) {
     currentChat.messages = currentChat.messages.slice(0, regenerateIndex);
   }
 
-  const lastUser = [...currentChat.messages].reverse()
+  const lastUser = [...currentChat.messages]
+    .reverse()
     .find((message) => message.role === "user");
 
   if (!lastUser) return;
@@ -1242,7 +1276,9 @@ async function generateReply({ regenerateIndex = null } = {}) {
     }
 
     const requestMessages = buildRequestMessages();
-    const lastUserIndex = requestMessages.map((message) => message.role).lastIndexOf("user");
+    const lastUserIndex = requestMessages
+      .map((message) => message.role)
+      .lastIndexOf("user");
 
     if (lastUserIndex >= 0) {
       requestMessages[lastUserIndex].content =
@@ -1288,7 +1324,9 @@ async function generateReply({ regenerateIndex = null } = {}) {
       top_p: 0.8,
       frequency_penalty: 1.15,
       presence_penalty: 0.2,
-      max_tokens: 700,
+      max_tokens: settings.codingMode
+        ? CODING_MAX_TOKENS
+        : NORMAL_MAX_TOKENS,
       stream: true
     });
 
@@ -1304,9 +1342,13 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
       assistantMessage.content += piece;
 
-      if (assistantMessage.content.length >= MAX_REPLY_CHARS) {
+      const replyLimit = settings.codingMode
+        ? CODING_REPLY_CHARS
+        : NORMAL_REPLY_CHARS;
+
+      if (assistantMessage.content.length >= replyLimit) {
         assistantMessage.content =
-          assistantMessage.content.slice(0, MAX_REPLY_CHARS);
+          assistantMessage.content.slice(0, replyLimit);
         break;
       }
 
@@ -1329,7 +1371,8 @@ async function generateReply({ regenerateIndex = null } = {}) {
     }
 
     if (!assistantMessage.content.trim()) {
-      assistantMessage.content = "I didn’t receive a response. Please try again.";
+      assistantMessage.content =
+        "I didn’t receive a response. Please try again.";
     }
 
     contentNode.innerHTML = safeMarkdown(assistantMessage.content);
@@ -1363,7 +1406,8 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
     if (!cancelled) {
       console.error(error);
-      progressEl.textContent = error?.message || "Could not generate a response.";
+      progressEl.textContent =
+        error?.message || "Could not generate a response.";
       setStatus("Error", "error");
       assistantNode?.classList.add("error-message");
     } else {
@@ -1409,7 +1453,6 @@ async function sendMessage() {
   renderMessages();
   await saveChat();
 
-  // Avoid invoking a small local model for simple greetings.
   if (/^(hi|hello|hey)[!. ]*$/i.test(text)) {
     const greeting = {
       id: newId(),
@@ -1713,7 +1756,9 @@ promptBox.addEventListener("input", () => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (busy) stopGeneration();
-    else if (!$("settings-panel").hidden) $("settings-panel").hidden = true;
+    else if (!$("settings-panel").hidden) {
+      $("settings-panel").hidden = true;
+    }
   }
 
   if ((event.ctrlKey || event.metaKey) && event.key === ",") {
@@ -1747,9 +1792,7 @@ async function init() {
     await loadSettings();
 
     const chats = (await getAllRecords("chats")) || [];
-    const latest = chats
-      .filter((chat) => !chat.deletedAt)
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const latest = chats.sort((a, b) => b.updatedAt - a.updatedAt)[0];
 
     if (latest) {
       await loadChat(latest.id);
