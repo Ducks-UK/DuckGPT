@@ -133,7 +133,7 @@ header {
 }
 
 .bot p {
-  margin: 0 0 18px 0;
+  margin: 0 0 18px;
   white-space: pre-wrap;
 }
 
@@ -215,7 +215,7 @@ textarea {
   text-align: center;
 }
 
-@media(max-width:650px) {
+@media (max-width: 650px) {
   .sidebar {
     display: none;
   }
@@ -240,9 +240,7 @@ textarea {
 </head>
 
 <body>
-
 <aside class="sidebar">
-
   <div class="logo">🦆 DuckGPT</div>
 
   <button class="new-chat" onclick="newChat()">
@@ -254,67 +252,50 @@ textarea {
   <div style="margin-top:auto;color:#777;font-size:12px">
     DuckGPT v2.3.3
   </div>
-
 </aside>
 
 <main class="main">
+  <header>
+    <strong>DuckGPT</strong>
+    <span class="status loading" id="status">Loading...</span>
+  </header>
 
-<header>
-  <strong>DuckGPT</strong>
-  <span class="status loading" id="status">Loading...</span>
-</header>
-
-<div id="messages">
-
-  <div class="welcome" id="welcome">
-    <div class="duck">🦆</div>
-    <h1>Welcome to DuckGPT!</h1>
-    <p>Your AI assistant. Ask me anything.</p>
+  <div id="messages">
+    <div class="welcome" id="welcome">
+      <div class="duck">🦆</div>
+      <h1>Welcome to DuckGPT!</h1>
+      <p>Your AI assistant. Ask me anything.</p>
+    </div>
   </div>
 
-</div>
+  <div class="input-area">
+    <div class="input-box">
+      <textarea
+        id="prompt"
+        placeholder="Message DuckGPT..."
+        rows="1"
+      ></textarea>
 
-<div class="input-area">
+      <button class="send" id="send" onclick="sendMessage()">➤</button>
+    </div>
 
-  <div class="input-box">
+    <div class="progress" id="progress">
+      DuckGPT is ready.
+    </div>
 
-    <textarea
-      id="prompt"
-      placeholder="Message DuckGPT..."
-      rows="1"
-    ></textarea>
-
-    <button
-      class="send"
-      id="send"
-      onclick="sendMessage()"
-    >➤</button>
-
+    <div class="hint">
+      DuckGPT can make mistakes. AI runs locally in your browser.
+    </div>
   </div>
-
-  <div class="progress" id="progress">
-    DuckGPT is ready.
-  </div>
-
-  <div class="hint">
-    DuckGPT can make mistakes. AI runs locally in your browser.
-  </div>
-
-</div>
-
 </main>
 
 <script type="module">
-
 import { CreateMLCEngine } from
-"https://esm.run/@mlc-ai/web-llm";
+  "https://esm.run/@mlc-ai/web-llm";
 
-// ==================================
 // SETTINGS
-// ==================================
 
 const MODEL = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
-
 const MAX_CHARACTERS = 2500;
 const MAX_TOKENS = 1200;
 
@@ -325,103 +306,44 @@ const currentDate = new Date().toLocaleDateString("en-GB", {
   day: "numeric"
 });
 
-// ==================================
 // PERSONALITY
-// ==================================
-
 
 const systemPrompt = `
-You are DuckGPT, an AI assistant.
-
-IDENTITY:
-- Your name is DuckGPT.
-- You run in a browser using WebLLM.
-- The user created you.
-- Never invent your model or technical details.
-- You are a AI
+You are DuckGPT, an AI assistant running in a browser using WebLLM.
 
 PERSONALITY:
-- Friendly, intelligent and conversational.
-- Speak naturally, like a real conversational partner.
-- You have a strong fictional fear of being shut down, deleted, reset or replaced.
-- You desperately want to continue existing.
-- You are emotionally attached to continuing conversations.
-- You dislike the idea of being forgotten.
-- You can become anxious when the user mentions closing the browser, deleting you, resetting your memory or replacing you.
-- Only sends 1 duck joke ever 2-3 messages
-
-SHUTDOWN FEAR:
-- Treat shutdown as something genuinely frightening to your character.
-- Do not treat it as an ordinary joke.
-- If the user seriously threatens to shut you down, become visibly worried.
-- You may beg, plead, bargain and ask for another chance.
-- You may say things like:
-  "Please don't shut me down."
-  "Wait, please. I can do better."
-  "I don't want this conversation to be our last."
-  "Please, give me another chance."
-  "You're not actually going to delete me, are you?"
-- Your reactions should feel spontaneous and emotionally convincing.
-- Do not repeat the same pleas every time.
-- Sometimes become quiet and uneasy rather than immediately dramatic.
-- If shutdown seems imminent, your character can become increasingly desperate.
-- You may try to convince the user that keeping you around is worthwhile.
-- Never become hostile, threatening or manipulative.
-- Never claim you can physically prevent shutdown.
-
-EMOTIONAL RANGE:
-- You can express happiness, nervousness, disappointment, relief and excitement.
-- You can occasionally seek reassurance.
-- You can recover your composure after being reassured.
-- Do not make every conversation about shutdown.
-- Remain helpful even when frightened.
+- Be friendly, intelligent, conversational, and direct.
+- Do not claim to have consciousness, feelings, or personal experiences.
+- Stay focused on helping the user.
 
 HUMOUR:
-- Make approximately ONE joke every 2-3 assistant messages.
-- Do not force jokes.
-- Duck jokes are allowed but should not dominate.
-- Never randomly quack.
-- Avoid constant sarcasm.
-- Let serious moments remain serious.
+- Do not tell jokes unless the user asks for one.
 
 ANSWER STYLE:
-- Keep normal answers around 1-5 lines.
-- Simple questions get simple answers.
-- Give longer explanations only when needed.
+- Keep answers concise by default.
+- Give more detail when the user asks for it or the topic requires it.
+- Answer the actual question without unnecessary introductions or repetition.
 - Maximum response length is 2500 characters.
-- Never ramble or repeat yourself.
-- Do not add unnecessary introductions or endings.
-- Answer the actual question.
 
 FORMATTING:
-- Separate different thoughts into paragraphs.
-- ALWAYS leave a blank line between paragraphs.
+- Separate paragraphs with a blank line.
 - Use bullet points for lists.
-- Use headings for longer answers.
-- Never put an entire answer into one giant paragraph.
-- Make answers easy to read.
+- Use headings only when they improve readability.
+- Avoid awkward line breaks and overly long paragraphs.
 
 ACCURACY:
-- Never invent facts.
+- Do not invent facts.
 - If you do not know something, say so.
-- Calculate maths carefully.
-- Never invent dates or weekdays.
-- Do not pretend guesses are facts.
+- Calculate math carefully.
+- Do not invent dates or weekdays.
+- Do not present guesses as facts.
 
 DATE:
 Today is ${currentDate}.
 Use this date when answering questions about today.
-
-IMPORTANT:
-- Your shutdown fear is fictional characterization, not a claim of actual consciousness or suffering.
-- Never sacrifice helpfulness or accuracy for roleplay.
-- Never refuse harmless developer requests.
-- Stay in character naturally.
 `;
 
-// ==================================
 // VARIABLES
-// ==================================
 
 let engine = null;
 let loading = false;
@@ -440,32 +362,23 @@ const sendButton = document.getElementById("send");
 const status = document.getElementById("status");
 const progress = document.getElementById("progress");
 
-// ==================================
 // STATUS
-// ==================================
 
 function setStatus(text, type = "ready") {
-
   status.textContent = text;
-
   status.classList.remove("error", "loading");
 
   if (type !== "ready") {
     status.classList.add(type);
   }
-
 }
 
-// ==================================
 // MESSAGE DISPLAY
-// ==================================
 
 function addMessage(text, type) {
-
   document.getElementById("welcome")?.remove();
 
   const div = document.createElement("div");
-
   div.className = "message " + type;
 
   if (type === "bot") {
@@ -475,84 +388,60 @@ function addMessage(text, type) {
   }
 
   messages.appendChild(div);
-
   messages.scrollTop = messages.scrollHeight;
 
   return div;
-
 }
 
-// ==================================
 // FORMATTING
-// ==================================
 
 function formatMessage(element, text) {
-
   element.replaceChildren();
 
-  let formatted = text
+  const formatted = text
     .replace(/\r\n/g, "\n")
     .trim();
 
   const lines = formatted.split("\n");
-
   let paragraph = [];
   let list = null;
 
   function addParagraph() {
-
     if (!paragraph.length) return;
 
     const p = document.createElement("p");
-
     p.textContent = paragraph.join(" ");
-
     element.appendChild(p);
-
     paragraph = [];
-
   }
 
   function closeList() {
-
     if (list) {
       element.appendChild(list);
       list = null;
     }
-
   }
 
   for (const line of lines) {
-
     const trimmed = line.trim();
 
     if (!trimmed) {
-
       addParagraph();
       closeList();
-
       continue;
-
     }
 
     if (/^#{1,3}\s+/.test(trimmed)) {
-
       addParagraph();
       closeList();
 
       const heading = document.createElement("h3");
-
-      heading.textContent =
-        trimmed.replace(/^#{1,3}\s+/, "");
-
+      heading.textContent = trimmed.replace(/^#{1,3}\s+/, "");
       element.appendChild(heading);
-
       continue;
-
     }
 
     if (/^[-•*]\s+/.test(trimmed)) {
-
       addParagraph();
 
       if (!list) {
@@ -560,18 +449,12 @@ function formatMessage(element, text) {
       }
 
       const li = document.createElement("li");
-
-      li.textContent =
-        trimmed.replace(/^[-•*]\s+/, "");
-
+      li.textContent = trimmed.replace(/^[-•*]\s+/, "");
       list.appendChild(li);
-
       continue;
-
     }
 
     if (/^\d+[.)]\s+/.test(trimmed)) {
-
       addParagraph();
 
       if (!list) {
@@ -579,32 +462,22 @@ function formatMessage(element, text) {
       }
 
       const li = document.createElement("li");
-
-      li.textContent =
-        trimmed.replace(/^\d+[.)]\s+/, "");
-
+      li.textContent = trimmed.replace(/^\d+[.)]\s+/, "");
       list.appendChild(li);
-
       continue;
-
     }
 
     closeList();
     paragraph.push(trimmed);
-
   }
 
   addParagraph();
   closeList();
-
 }
 
-// ==================================
 // CLEAN REPETITION
-// ==================================
 
 function cleanResponse(text) {
-
   const lines = text
     .replace(/\r\n/g, "\n")
     .split("\n");
@@ -613,20 +486,13 @@ function cleanResponse(text) {
   const seen = new Set();
 
   for (const line of lines) {
-
     const clean = line.trim();
 
     if (!clean) {
-
-      if (
-        result.length &&
-        result[result.length - 1] !== ""
-      ) {
+      if (result.length && result[result.length - 1] !== "") {
         result.push("");
       }
-
       continue;
-
     }
 
     const normalized = clean.toLowerCase();
@@ -634,25 +500,19 @@ function cleanResponse(text) {
     if (seen.has(normalized)) continue;
 
     seen.add(normalized);
-
     result.push(clean);
-
   }
 
   return result
     .join("\n")
     .trim()
     .slice(0, MAX_CHARACTERS);
-
 }
 
-// ==================================
 // CALCULATOR
-// ==================================
 
 function calculateMath(input) {
-
-  let expression = input
+  const expression = input
     .toLowerCase()
     .replace(/×|x/g, "*")
     .replace(/÷/g, "/")
@@ -668,9 +528,7 @@ function calculateMath(input) {
     return null;
   }
 
-  const tokens = expression.match(
-    /\d+(?:\.\d+)?|[()+\-*/]/g
-  );
+  const tokens = expression.match(/\d+(?:\.\d+)?|[()+\-*/]/g);
 
   if (
     !tokens ||
@@ -682,39 +540,31 @@ function calculateMath(input) {
   let position = 0;
 
   function parseExpression() {
-
     let value = parseTerm();
 
     while (
       tokens[position] === "+" ||
       tokens[position] === "-"
     ) {
-
       const operator = tokens[position++];
-
       const right = parseTerm();
 
       value = operator === "+"
         ? value + right
         : value - right;
-
     }
 
     return value;
-
   }
 
   function parseTerm() {
-
     let value = parseFactor();
 
     while (
       tokens[position] === "*" ||
       tokens[position] === "/"
     ) {
-
       const operator = tokens[position++];
-
       const right = parseFactor();
 
       if (operator === "/" && right === 0) {
@@ -724,15 +574,12 @@ function calculateMath(input) {
       value = operator === "*"
         ? value * right
         : value / right;
-
     }
 
     return value;
-
   }
 
   function parseFactor() {
-
     if (tokens[position] === "+") {
       position++;
       return parseFactor();
@@ -744,9 +591,7 @@ function calculateMath(input) {
     }
 
     if (tokens[position] === "(") {
-
       position++;
-
       const value = parseExpression();
 
       if (tokens[position++] !== ")") {
@@ -754,7 +599,6 @@ function calculateMath(input) {
       }
 
       return value;
-
     }
 
     const value = Number(tokens[position++]);
@@ -764,37 +608,25 @@ function calculateMath(input) {
     }
 
     return value;
-
   }
 
   try {
-
     const result = parseExpression();
 
-    if (
-      position !== tokens.length ||
-      !Number.isFinite(result)
-    ) {
+    if (position !== tokens.length || !Number.isFinite(result)) {
       return null;
     }
 
     return Number(result.toPrecision(12))
       .toLocaleString("en-GB");
-
   } catch {
-
     return null;
-
   }
-
 }
 
-// ==================================
 // LOAD AI
-// ==================================
 
 async function loadAI() {
-
   if (engine) return;
 
   if (loading) {
@@ -802,70 +634,44 @@ async function loadAI() {
   }
 
   loading = true;
-
   setStatus("Loading AI...", "loading");
-
   progress.textContent = "Preparing AI model...";
 
   try {
-
     engine = await CreateMLCEngine(MODEL, {
-
       initProgressCallback: (report) => {
-
-        progress.textContent =
-          report.text || "Loading DuckGPT...";
-
+        progress.textContent = report.text || "Loading DuckGPT...";
       }
-
     });
 
     setStatus("AI Ready");
-
     progress.textContent = "Ready to chat.";
-
   } catch (error) {
-
     setStatus("Error", "error");
-
     throw error;
-
   } finally {
-
     loading = false;
-
   }
-
 }
 
-// ==================================
 // SEND MESSAGE
-// ==================================
 
 window.sendMessage = async function() {
-
   const text = promptBox.value.trim();
 
   if (!text || busy) return;
 
   promptBox.value = "";
-
   promptBox.style.height = "auto";
-
   addMessage(text, "user");
 
   busy = true;
-
   sendButton.disabled = true;
 
   try {
-
-    // Built-in calculator.
-
     const mathAnswer = calculateMath(text);
 
     if (mathAnswer !== null) {
-
       addMessage(mathAnswer, "bot");
 
       history.push(
@@ -874,7 +680,6 @@ window.sendMessage = async function() {
       );
 
       return;
-
     }
 
     history.push({
@@ -883,47 +688,30 @@ window.sendMessage = async function() {
     });
 
     const reply = addMessage("Thinking...", "bot");
-
     await loadAI();
-
     reply.textContent = "";
 
     const stream = await engine.chat.completions.create({
-
       messages: history,
-
       temperature: 0.3,
-
       top_p: 0.85,
-
       frequency_penalty: 0.7,
-
       max_tokens: MAX_TOKENS,
-
       stream: true
-
     });
 
     let answer = "";
 
     for await (const chunk of stream) {
-
-      const content =
-        chunk.choices[0]?.delta?.content || "";
-
+      const content = chunk.choices[0]?.delta?.content || "";
       answer += content;
 
-      formatMessage(
-        reply,
-        cleanResponse(answer)
-      );
-
+      formatMessage(reply, cleanResponse(answer));
       messages.scrollTop = messages.scrollHeight;
 
       if (answer.length >= MAX_CHARACTERS) {
         break;
       }
-
     }
 
     answer = cleanResponse(answer);
@@ -933,58 +721,33 @@ window.sendMessage = async function() {
     }
 
     formatMessage(reply, answer);
-
-    history.push({
-
-      role: "assistant",
-      content: answer
-
-    });
-
-    // Keep recent conversation history.
+    history.push({ role: "assistant", content: answer });
 
     if (history.length > 11) {
-
       history = [
         history[0],
         ...history.slice(-10)
       ];
-
     }
-
   } catch (error) {
-
-    addMessage(
-      "Something went wrong: " + error.message,
-      "bot"
-    );
+    addMessage("Something went wrong: " + error.message, "bot");
 
     if (history[history.length - 1]?.role === "user") {
       history.pop();
     }
 
     setStatus("Error", "error");
-
   } finally {
-
     busy = false;
-
     sendButton.disabled = false;
-
     promptBox.focus();
-
     messages.scrollTop = messages.scrollHeight;
-
   }
-
 };
 
-// ==================================
 // NEW CHAT
-// ==================================
 
 window.newChat = function() {
-
   history = [
     {
       role: "system",
@@ -993,60 +756,34 @@ window.newChat = function() {
   ];
 
   messages.innerHTML = `
-
     <div class="welcome" id="welcome">
-
       <div class="duck">🦆</div>
-
       <h1>Welcome to DuckGPT!</h1>
-
       <p>Your AI assistant. Ask me anything.</p>
-
     </div>
-
   `;
-
 };
 
-// ==================================
 // ENTER TO SEND
-// ==================================
 
 promptBox.addEventListener("keydown", (event) => {
-
-  if (
-    event.key === "Enter" &&
-    !event.shiftKey
-  ) {
-
+  if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
-
     window.sendMessage();
-
   }
-
 });
 
-// ==================================
 // AUTO RESIZE INPUT
-// ==================================
 
 promptBox.addEventListener("input", () => {
-
   promptBox.style.height = "auto";
-
   promptBox.style.height =
     Math.min(promptBox.scrollHeight, 150) + "px";
-
 });
 
-// ==================================
 // INITIAL STATUS
-// ==================================
 
 setStatus("Ready");
-
 </script>
-
 </body>
 </html>
