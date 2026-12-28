@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>DuckGPT v2.3.3</title>
+<title>DuckGPT v2.7.4</title>
 
 <style>
 * {
@@ -48,10 +48,21 @@ body {
   background: #30313a;
 }
 
+.new-chat:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
 .sidebar p {
   color: #92939e;
   font-size: 13px;
   margin-top: 30px;
+}
+
+.sidebar-footer {
+  margin-top: auto;
+  color: #777;
+  font-size: 12px;
 }
 
 .main {
@@ -67,6 +78,14 @@ header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 14px;
+}
+
+.header-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
 }
 
 .status {
@@ -85,6 +104,12 @@ header {
 
 .status.loading::before {
   color: #facc15;
+}
+
+.uk-clock {
+  color: #92939e;
+  font-size: 11px;
+  text-align: right;
 }
 
 #messages {
@@ -186,6 +211,10 @@ textarea {
   max-height: 150px;
 }
 
+textarea:disabled {
+  opacity: .6;
+}
+
 .send {
   background: #facc15;
   color: #171717;
@@ -220,6 +249,10 @@ textarea {
     display: none;
   }
 
+  header {
+    padding: 15px;
+  }
+
   #messages {
     padding: 15px;
   }
@@ -243,21 +276,25 @@ textarea {
 <aside class="sidebar">
   <div class="logo">🦆 DuckGPT</div>
 
-  <button class="new-chat" onclick="newChat()">
+  <button class="new-chat" id="new-chat" type="button" onclick="newChat()">
     ＋ New chat
   </button>
 
   <p>YOUR AI ASSISTANT</p>
 
-  <div style="margin-top:auto;color:#777;font-size:12px">
-    DuckGPT v2.3.3
+  <div class="sidebar-footer">
+    DuckGPT v2.7.4
   </div>
 </aside>
 
 <main class="main">
   <header>
     <strong>DuckGPT</strong>
-    <span class="status loading" id="status">Loading...</span>
+
+    <div class="header-right">
+      <span class="status loading" id="status">Starting...</span>
+      <time class="uk-clock" id="uk-clock"></time>
+    </div>
   </header>
 
   <div id="messages">
@@ -274,9 +311,12 @@ textarea {
         id="prompt"
         placeholder="Message DuckGPT..."
         rows="1"
+        aria-label="Message DuckGPT"
       ></textarea>
 
-      <button class="send" id="send" onclick="sendMessage()">➤</button>
+      <button class="send" id="send" type="button" onclick="sendMessage()">
+        ➤
+      </button>
     </div>
 
     <div class="progress" id="progress">
@@ -285,6 +325,7 @@ textarea {
 
     <div class="hint">
       DuckGPT can make mistakes. AI runs locally in your browser.
+      Replies are limited to 5,000 characters.
     </div>
   </div>
 </main>
@@ -296,22 +337,52 @@ import { CreateMLCEngine } from
 // SETTINGS
 
 const MODEL = "Llama-3.2-1B-Instruct-q4f32_1-MLC";
-const MAX_CHARACTERS = 1500;
-const MAX_TOKENS = 120;
+const MAX_CHARACTERS = 5000;
+const MAX_TOKENS = 1700;
+const MAX_HISTORY_MESSAGES = 6;
+const MAX_HISTORY_MESSAGE_CHARACTERS = 700;
 
 // SYSTEM PROMPT
 
 const systemPrompt = `
-You are DuckGPT, a concise and helpful AI assistant.
+You are DuckGPT, a neutral, direct, concise AI assistant.
 
 Answer the user's message directly. For a greeting, reply with a brief greeting.
+Keep ordinary replies concise. Give a longer response when the user asks for one.
 Do not tell jokes unless the user explicitly asks for one.
-Do not use sound effects, animal noises, stage directions, actions, or roleplay.
+Do not use sound effects, animal noises, stage directions, actions, or role-play.
 Do not describe yourself moving, making sounds, or having a body.
-Do not repeat the same point or ask unnecessary follow-up questions.
-Use blank lines between paragraphs and keep answers short.
+Do not repeat the same point, imitate a conversation, or ask yourself questions.
+Use blank lines between paragraphs and preserve useful line breaks.
 Do not invent facts. If you are unsure, say so.
+The current UK date and time will be supplied with each request.
+Use that supplied date and time when relevant; do not guess it.
 `;
+
+// UK DATE AND TIME
+
+const ukDateTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/London",
+  weekday: "long",
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+  timeZoneName: "short"
+});
+
+function getUKDateTime() {
+  return ukDateTimeFormatter.format(new Date());
+}
+
+function updateUKClock() {
+  const clock = document.getElementById("uk-clock");
+  clock.textContent = "UK time: " + getUKDateTime();
+  clock.dateTime = new Date().toISOString();
+}
 
 // VARIABLES
 
@@ -329,6 +400,7 @@ let history = [
 const messages = document.getElementById("messages");
 const promptBox = document.getElementById("prompt");
 const sendButton = document.getElementById("send");
+const newChatButton = document.getElementById("new-chat");
 const status = document.getElementById("status");
 const progress = document.getElementById("progress");
 
@@ -341,6 +413,48 @@ function setStatus(text, type = "ready") {
   if (type !== "ready") {
     status.classList.add(type);
   }
+}
+
+// HISTORY
+
+function rememberMessage(message) {
+  history.push(message);
+
+  const recentMessages = history.slice(1).slice(-MAX_HISTORY_MESSAGES);
+
+  history = [
+    {
+      role: "system",
+      content: systemPrompt
+    },
+    ...recentMessages
+  ];
+}
+
+function getMessagesForRequest() {
+  const currentUKDateTime = getUKDateTime();
+
+  const currentSystemPrompt =
+    systemPrompt +
+    "\n\nCurrent UK date and time: " +
+    currentUKDateTime +
+    ".";
+
+  const recentMessages = history
+    .slice(1)
+    .slice(-MAX_HISTORY_MESSAGES)
+    .map((message) => ({
+      role: message.role,
+      content: message.content.slice(-MAX_HISTORY_MESSAGE_CHARACTERS)
+    }));
+
+  return [
+    {
+      role: "system",
+      content: currentSystemPrompt
+    },
+    ...recentMessages
+  ];
 }
 
 // MESSAGE DISPLAY
@@ -363,7 +477,7 @@ function addMessage(text, type) {
   return div;
 }
 
-// FORMATTING
+// RESPONSE FORMATTING
 
 function formatMessage(element, text) {
   element.replaceChildren();
@@ -377,6 +491,7 @@ function formatMessage(element, text) {
   const lines = formatted.split("\n");
   let paragraph = [];
   let list = null;
+  let listType = null;
 
   function addParagraph() {
     if (!paragraph.length) return;
@@ -391,6 +506,18 @@ function formatMessage(element, text) {
     if (list) {
       element.appendChild(list);
       list = null;
+      listType = null;
+    }
+  }
+
+  function startList(type) {
+    if (list && listType !== type) {
+      closeList();
+    }
+
+    if (!list) {
+      list = document.createElement(type);
+      listType = type;
     }
   }
 
@@ -415,10 +542,7 @@ function formatMessage(element, text) {
 
     if (/^[-•*]\s+/.test(trimmed)) {
       addParagraph();
-
-      if (!list) {
-        list = document.createElement("ul");
-      }
+      startList("ul");
 
       const li = document.createElement("li");
       li.textContent = trimmed.replace(/^[-•*]\s+/, "");
@@ -428,10 +552,7 @@ function formatMessage(element, text) {
 
     if (/^\d+[.)]\s+/.test(trimmed)) {
       addParagraph();
-
-      if (!list) {
-        list = document.createElement("ol");
-      }
+      startList("ol");
 
       const li = document.createElement("li");
       li.textContent = trimmed.replace(/^\d+[.)]\s+/, "");
@@ -450,13 +571,12 @@ function formatMessage(element, text) {
 // CLEAN RESPONSE
 
 function cleanResponse(text) {
-  const cleanedText = text
+  const cleanedText = String(text)
     .replace(/\*[^*\n]*\*/g, "")
     .replace(/\r\n/g, "\n");
 
   const lines = cleanedText.split("\n");
   const result = [];
-  const seen = new Set();
 
   for (const line of lines) {
     const clean = line.trim();
@@ -468,11 +588,12 @@ function cleanResponse(text) {
       continue;
     }
 
-    const normalized = clean.toLowerCase();
+    // Remove an immediately repeated line without removing repeated
+    // lines elsewhere, which may be intentional in code or lists.
+    if (result[result.length - 1] === clean) {
+      continue;
+    }
 
-    if (seen.has(normalized)) continue;
-
-    seen.add(normalized);
     result.push(clean);
   }
 
@@ -600,7 +721,7 @@ function calculateMath(input) {
 // LOAD AI
 
 async function loadAI() {
-  if (engine) return;
+  if (engine) return engine;
 
   if (loading) {
     throw new Error("AI is already loading.");
@@ -619,12 +740,22 @@ async function loadAI() {
 
     setStatus("AI Ready");
     progress.textContent = "Ready to chat.";
+    return engine;
   } catch (error) {
     setStatus("Error", "error");
     throw error;
   } finally {
     loading = false;
   }
+}
+
+// BUSY STATE
+
+function setBusy(value) {
+  busy = value;
+  sendButton.disabled = value;
+  promptBox.disabled = value;
+  newChatButton.disabled = value;
 }
 
 // SEND MESSAGE
@@ -637,9 +768,10 @@ window.sendMessage = async function() {
   promptBox.value = "";
   promptBox.style.height = "auto";
   addMessage(text, "user");
+  setBusy(true);
 
-  busy = true;
-  sendButton.disabled = true;
+  let reply = null;
+  let userAddedToHistory = false;
 
   try {
     const mathAnswer = calculateMath(text);
@@ -647,25 +779,42 @@ window.sendMessage = async function() {
     if (mathAnswer !== null) {
       addMessage(mathAnswer, "bot");
 
-      history.push(
-        { role: "user", content: text },
-        { role: "assistant", content: mathAnswer }
-      );
+      rememberMessage({
+        role: "user",
+        content: text
+      });
 
+      rememberMessage({
+        role: "assistant",
+        content: mathAnswer
+      });
+
+      progress.textContent = "Calculated.";
+      setStatus(engine ? "AI Ready" : "Ready");
       return;
     }
 
-    history.push({
+    rememberMessage({
       role: "user",
       content: text
     });
+    userAddedToHistory = true;
 
-    const reply = addMessage("Thinking...", "bot");
+    reply = addMessage("Thinking...", "bot");
+
     await loadAI();
-    reply.textContent = "";
+
+    setStatus("Generating...", "loading");
+    progress.textContent = "DuckGPT is writing a response...";
 
     const stream = await engine.chat.completions.create({
-      messages: history,
+      messages: [
+        ...getMessagesForRequest(),
+        {
+          role: "user",
+          content: text
+        }
+      ],
       temperature: 0.2,
       top_p: 0.8,
       frequency_penalty: 0.3,
@@ -677,10 +826,13 @@ window.sendMessage = async function() {
 
     for await (const chunk of stream) {
       const content = chunk.choices?.[0]?.delta?.content || "";
+
+      if (!content) continue;
+
       answer += content;
 
-      const cleaned = cleanResponse(answer);
-      formatMessage(reply, cleaned || "Thinking...");
+      const visibleAnswer = cleanResponse(answer);
+      formatMessage(reply, visibleAnswer || "Thinking...");
       messages.scrollTop = messages.scrollHeight;
 
       if (answer.length >= MAX_CHARACTERS) {
@@ -688,32 +840,44 @@ window.sendMessage = async function() {
       }
     }
 
-    answer = cleanResponse(answer);
+    answer = cleanResponse(answer).slice(0, MAX_CHARACTERS);
 
     if (!answer.trim()) {
       answer = "I didn't receive a response. Please try again.";
     }
 
     formatMessage(reply, answer);
-    history.push({ role: "assistant", content: answer });
 
-    if (history.length > 11) {
-      history = [
-        history[0],
-        ...history.slice(-10)
-      ];
-    }
+    rememberMessage({
+      role: "assistant",
+      content: answer
+    });
+
+    setStatus("AI Ready");
+    progress.textContent = "Ready to chat.";
   } catch (error) {
-    addMessage("Something went wrong: " + error.message, "bot");
+    console.error("DuckGPT error:", error);
 
-    if (history[history.length - 1]?.role === "user") {
+    const errorText =
+      "DuckGPT couldn't respond. Check that your browser supports WebGPU, then try again.";
+
+    if (reply) {
+      formatMessage(reply, errorText);
+    } else {
+      addMessage(errorText, "bot");
+    }
+
+    if (
+      userAddedToHistory &&
+      history[history.length - 1]?.role === "user"
+    ) {
       history.pop();
     }
 
     setStatus("Error", "error");
+    progress.textContent = "There was a problem loading or running the model.";
   } finally {
-    busy = false;
-    sendButton.disabled = false;
+    setBusy(false);
     promptBox.focus();
     messages.scrollTop = messages.scrollHeight;
   }
@@ -722,6 +886,8 @@ window.sendMessage = async function() {
 // NEW CHAT
 
 window.newChat = function() {
+  if (busy) return;
+
   history = [
     {
       role: "system",
@@ -736,6 +902,9 @@ window.newChat = function() {
       <p>Your AI assistant. Ask me anything.</p>
     </div>
   `;
+
+  progress.textContent = "Ready to chat.";
+  setStatus(engine ? "AI Ready" : "Ready");
 };
 
 // ENTER TO SEND
@@ -755,9 +924,13 @@ promptBox.addEventListener("input", () => {
     Math.min(promptBox.scrollHeight, 150) + "px";
 });
 
-// INITIAL STATUS
+// INITIAL UK CLOCK AND STATUS
+
+updateUKClock();
+window.setInterval(updateUKClock, 1000);
 
 setStatus("Ready");
+progress.textContent = "Ready to chat.";
 </script>
 </body>
 </html>
