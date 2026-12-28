@@ -127,6 +127,14 @@ header {
 .status::before { content: "● "; color: var(--success); }
 .status.loading::before { color: var(--accent); }
 .status.error::before { color: var(--danger); }
+.model-tag {
+  color: var(--muted);
+  font-size: 11px;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 #messages {
   flex: 1;
@@ -319,7 +327,7 @@ header {
   #messages { padding: 12px; }
   .message { padding: 13px; }
   .composer-wrap { padding-inline: 10px; }
-  .header-right .clock { display: none; }
+  .header-right .clock, .header-right .model-tag { display: none; }
   .settings-grid { grid-template-columns: 1fr; }
   .setting.full { grid-column: auto; }
   .composer { gap: 4px; padding: 6px; }
@@ -358,6 +366,7 @@ header {
     <div class="header-right">
       <span class="status" id="status" role="status">Ready</span>
       <time class="clock" id="clock"></time>
+      <span class="model-tag" id="model-tag"></span>
     </div>
   </header>
 
@@ -486,6 +495,9 @@ Reply only to the user's latest message. Answer what was asked, briefly and
 naturally. If the user sends a short or casual message, reply with one short
 sentence that fits the conversation.
 Do not write a story unless the user asks for a story.
+Write complete sentences that end with punctuation. Never cut a sentence
+short or leave words out. Answer in one or two sentences unless the user asks
+for more.
 Do not make puns, jokes, or sound effects unless the user asks for them.
 Never repeat sentences, words, or phrases. Never repeat the user's message back.
 Never invent a name for the user.
@@ -1093,6 +1105,17 @@ function isUsableDraft(text) {
   return true;
 }
 
+function isLowQualityProse(text) {
+  const t = text.trim();
+  if (!t) return true;
+  if (getMode() === "code") return false;
+  if (/```/.test(t) || /^\s*(?:[-*#>|]|\d+\.)\s/m.test(t)) return false;
+  if (t.length < 25) return true;
+  if (!/[.!?…"')*_>:;\]}]$/.test(t)) return true;
+  if (/[.!?]\s+[a-z]/.test(t)) return true;
+  return false;
+}
+
 function getPreferredModels() {
   const all = prebuiltAppConfig.model_list || [];
   const byId = new Map(all.map((model) => [model.model_id, model]));
@@ -1155,6 +1178,12 @@ async function loadModel(modelId = settings.model) {
   });
 
   engineModel = modelId;
+  $("model-tag").textContent = modelId
+    .replace(/-(q4f16_1|q4f32_1|q0f16)-MLC$/, "")
+    .replace("-Instruct", "");
+  if (/360M|0\.5B|-1B-|1\.5B|1\.7B|SmolLM2-1/i.test(modelId)) {
+    showToast("Small model loaded — answers will be weak. A 3B model is better.");
+  }
   setStatus("Ready");
   $("settings-progress").textContent = "Model ready.";
   return engine;
@@ -1321,18 +1350,18 @@ async function generateReply({ regenerateIndex = null } = {}) {
       if (rethink) {
         messages[0].content += `
 
-Your previous attempt was broken or repetitive. Write a fresh, short, correct
-answer to the user's latest request. Use plain English. Do not repeat words,
-suffixes, phrases, or sentences. Do not invent names or foreign-sounding
-words.`;
+Your previous attempt was incomplete or broken. Write a fresh, correct answer
+to the user's latest request in one or two complete sentences. Use plain
+English. Do not repeat words, suffixes, phrases, or sentences. Do not invent
+names or foreign-sounding words.`;
       }
 
       let text = "";
       const stream = await activeEngine.chat.completions.create({
         messages,
-        temperature: rethink ? 0.3 : 0,
-        top_p: rethink ? 0.9 : 1,
-        frequency_penalty: 0.5,
+        temperature: rethink ? 0.9 : 0.6,
+        top_p: 0.9,
+        frequency_penalty: 0.4,
         presence_penalty: 0.4,
         max_tokens: limits.tokens,
         stream: true
@@ -1369,7 +1398,8 @@ words.`;
     const firstDraft = cleanOutput(firstRaw, lastUser.content);
     drafts.push(firstDraft);
 
-    if (!isUsableDraft(firstDraft) && Date.now() < retryDeadline) {
+    if ((!isUsableDraft(firstDraft) || isLowQualityProse(firstDraft)) &&
+        Date.now() < retryDeadline) {
       progressEl.textContent = "Rewriting the answer…";
       const retryRaw = await makeDraft(true);
       const retryDraft = cleanOutput(retryRaw, lastUser.content);
@@ -1380,10 +1410,13 @@ words.`;
       throw new DOMException("Cancelled", "AbortError");
     }
 
+    const goodDrafts = drafts.filter((draft) =>
+      isUsableDraft(draft) && !isLowQualityProse(draft));
     const usableDrafts = drafts.filter(isUsableDraft);
+    const chosen = goodDrafts[0] || usableDrafts[0] || "";
 
-    if (usableDrafts.length) {
-      assistantMessage.content = usableDrafts[0];
+    if (chosen) {
+      assistantMessage.content = chosen;
       contentNode.innerHTML = safeMarkdown(assistantMessage.content);
       progressEl.textContent = "Ready to chat.";
     } else {
@@ -1396,7 +1429,7 @@ words.`;
     }
 
     await saveChat();
-    if (usableDrafts.length) setStatus("Ready");
+    if (chosen) setStatus("Ready");
   } catch (error) {
     const cancelled = error?.name === "AbortError" || controller.signal.aborted;
 
@@ -1618,6 +1651,7 @@ async function clearModelCache() {
       await engine.unload();
       engine = null;
       engineModel = null;
+      $("model-tag").textContent = "";
     }
     if ("caches" in window) {
       const keys = await caches.keys();
