@@ -457,6 +457,10 @@ const MAX_HISTORY_MESSAGES = 6;
 const MAX_FILE_CHARS = 20000;
 const RETRY_CUTOFF_MS = 30000;
 
+const BROKEN_MODEL_MESSAGE =
+  "The local model is returning broken text. Open Settings → Clear model cache, " +
+  "reload the page, then load a 3B model (Qwen2.5-3B or Llama-3.2-3B).";
+
 const CURATED_MODELS = [
   "Qwen2.5-3B-Instruct-q4f16_1-MLC",
   "Llama-3.2-3B-Instruct-q4f16_1-MLC",
@@ -908,20 +912,49 @@ function tryCalculator(text) {
   }
 }
 
-// ---- Repetition / junk detection + cutting ----
+// ---- Repetition / junk / gibberish detection ----
 
 const JUNK_CHAR_RE = /[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const CHAR_RUN = /(.)\1{5,}/u;
-// Same word 4+ times in a row: "Cam Cam Cam Cam"
 const REPEAT_TOKEN_RE = /(\b[\p{L}][\p{L}\p{N}']*\b)(?:\s+\1){3,}/iu;
-// 2–3 word phrase 3+ times in a row: "I am a I am a I am a"
 const REPEAT_PHRASE_RE = /(\b[\p{L}][\p{L}\p{N}']*\b(?:\s+[\p{L}][\p{L}\p{N}']*\b){1,2})(?:\s+\1){2,}/iu;
+
+// Same 4+ letter chunk showing up again within a short distance, e.g.
+// "alsootok ... aotokok ... orotok". Catches repeats hidden inside words.
+function findLocalCharRepeat(text, n = 4, window = 60) {
+  const last = new Map();
+  for (let i = 0; i + n <= text.length; i++) {
+    const gram = text.slice(i, i + n).toLowerCase();
+    if (!/^[\p{L}\p{N}']+$/u.test(gram)) continue;
+    if (!/[\p{L}]{2,}/u.test(gram)) continue;
+    const prev = last.get(gram);
+    if (prev !== undefined && i - prev <= window) return i;
+    last.set(gram, i);
+  }
+  return Infinity;
+}
+
+// Words that don't look like English at all.
+function looksLikeGibberish(text) {
+  const words = text.toLowerCase().match(/[\p{L}']+/gu) || [];
+  if (words.length < 5) return false;
+
+  let bad = 0;
+  for (const word of words) {
+    if (word.length >= 6 && !/[aeiouy]/.test(word)) { bad++; continue; }
+    if (/[bcdfghjklmnpqrstvwxz]{5,}/.test(word)) { bad++; continue; }
+    if (word.length >= 6 && /(..)\1/.test(word)) { bad++; continue; }
+  }
+  return bad / words.length > 0.3;
+}
 
 function hasRunawayRepetition(text) {
   if (JUNK_CHAR_RE.test(text)) return true;
   if (CHAR_RUN.test(text.slice(20))) return true;
   if (REPEAT_TOKEN_RE.test(text)) return true;
   if (REPEAT_PHRASE_RE.test(text)) return true;
+  if (Number.isFinite(findLocalCharRepeat(text))) return true;
+  if (looksLikeGibberish(text)) return true;
 
   const words = text.toLowerCase().match(/\b[\p{L}\p{N}']+\b/gu) || [];
 
@@ -959,6 +992,9 @@ function findRepeatCut(text) {
 
   const phrase = REPEAT_PHRASE_RE.exec(text);
   if (phrase) cut = Math.min(cut, phrase.index);
+
+  const local = findLocalCharRepeat(text);
+  if (Number.isFinite(local)) cut = Math.min(cut, local);
 
   const run = text.slice(20).match(CHAR_RUN);
   if (run) cut = Math.min(cut, 20 + run.index);
@@ -1045,6 +1081,7 @@ function isCleanHistoryMessage(message) {
   if (CHAR_RUN.test(content.slice(20))) return false;
   if (REPEAT_TOKEN_RE.test(content)) return false;
   if (REPEAT_PHRASE_RE.test(content)) return false;
+  if (Number.isFinite(findLocalCharRepeat(content))) return false;
   return true;
 }
 
@@ -1052,6 +1089,7 @@ function isUsableDraft(text) {
   const trimmed = text.trim();
   if (!trimmed) return false;
   if (hasRunawayRepetition(trimmed)) return false;
+  if (looksLikeGibberish(trimmed)) return false;
   return true;
 }
 
@@ -1283,16 +1321,17 @@ async function generateReply({ regenerateIndex = null } = {}) {
       if (rethink) {
         messages[0].content += `
 
-Your previous attempt was repetitive or unclear. Start over and answer the
-user's latest request directly with one short, clear answer. Do not repeat
-words, phrases, or sentences. Do not make jokes or puns.`;
+Your previous attempt was broken or repetitive. Write a fresh, short, correct
+answer to the user's latest request. Use plain English. Do not repeat words,
+suffixes, phrases, or sentences. Do not invent names or foreign-sounding
+words.`;
       }
 
       let text = "";
       const stream = await activeEngine.chat.completions.create({
         messages,
-        temperature: 0,
-        top_p: 1,
+        temperature: rethink ? 0.3 : 0,
+        top_p: rethink ? 0.9 : 1,
         frequency_penalty: 0.5,
         presence_penalty: 0.4,
         max_tokens: limits.tokens,
@@ -1342,18 +1381,22 @@ words, phrases, or sentences. Do not make jokes or puns.`;
     }
 
     const usableDrafts = drafts.filter(isUsableDraft);
-    const finalText = usableDrafts[0] ||
-      "I'm not sure what you mean. Could you say a bit more?";
 
-    assistantMessage.content = finalText;
-    if (!usableDrafts.length) assistantMessage.error = true;
-
-    contentNode.innerHTML = safeMarkdown(finalText);
-    if (assistantMessage.error) assistantNode.classList.add("error-message");
+    if (usableDrafts.length) {
+      assistantMessage.content = usableDrafts[0];
+      contentNode.innerHTML = safeMarkdown(assistantMessage.content);
+      progressEl.textContent = "Ready to chat.";
+    } else {
+      assistantMessage.content = BROKEN_MODEL_MESSAGE;
+      assistantMessage.error = true;
+      contentNode.textContent = BROKEN_MODEL_MESSAGE;
+      assistantNode.classList.add("error-message");
+      progressEl.textContent = "Model output was unusable.";
+      setStatus("Model problem", "error");
+    }
 
     await saveChat();
-    progressEl.textContent = "Ready to chat.";
-    setStatus("Ready");
+    if (usableDrafts.length) setStatus("Ready");
   } catch (error) {
     const cancelled = error?.name === "AbortError" || controller.signal.aborted;
 
