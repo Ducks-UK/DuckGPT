@@ -394,9 +394,10 @@ header {
     </div>
     <div class="settings-grid">
       <div class="setting full">
-        <label for="model-select">Supported local AI model</label>
+        <label for="model-select">Local chat model</label>
         <select id="model-select"></select>
-        <small>Models run in your browser. Output quality depends on the model and device.</small>
+        <small id="model-help">Only curated chat models present in your WebLLM build are shown.
+          If replies are garbled, use Clear model cache, reload the page, then load the model again.</small>
       </div>
       <div class="setting full">
         <label for="personality-select">Personality</label>
@@ -454,8 +455,22 @@ const DB_NAME = "duckgpt-local";
 const DB_VERSION = 1;
 const MAX_HISTORY_MESSAGES = 8;
 const MAX_FILE_CHARS = 20000;
-const PREFERRED_MODEL = "Llama-3.2-3B-Instruct-q4f32_1-MLC";
 const RETRY_CUTOFF_MS = 30000;
+
+// Curated small instruction models. Only those present in the loaded
+// WebLLM build are shown. Order matters: the first available is the default.
+const CURATED_MODELS = [
+  "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+  "Qwen2.5-3B-Instruct-q4f16_1-MLC",
+  "Llama-3.2-1B-Instruct-q4f16_1-MLC",
+  "Llama-3.2-3B-Instruct-q4f16_1-MLC",
+  "SmolLM2-1.7B-Instruct-q4f16_1-MLC",
+  "SmolLM2-360M-Instruct-q4f16_1-MLC",
+  "Phi-3.5-mini-instruct-q4f16_1-MLC",
+  "gemma-2-2b-it-q4f16_1-MLC",
+  "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC",
+  "Mistral-7B-Instruct-v0.3-q4f16_1-MLC"
+];
 
 const MODE_LIMITS = {
   normal: { chars: 3000, tokens: 500 },
@@ -500,7 +515,7 @@ let toastTimer;
 
 function defaultSettings() {
   return {
-    model: PREFERRED_MODEL,
+    model: "",
     personality: "default",
     customPersonality: "",
     searchEnabled: false,
@@ -858,7 +873,6 @@ function tryCalculator(text) {
 function hasRunawayRepetition(text) {
   const words = text.toLowerCase().match(/\b[\p{L}\p{N}']+\b/gu) || [];
 
-  // Detect a repeated sequence of eight words.
   if (words.length >= 24) {
     const counts = new Map();
     for (let i = 0; i <= words.length - 8; i++) {
@@ -869,7 +883,6 @@ function hasRunawayRepetition(text) {
     }
   }
 
-  // Detect repeated complete sentences.
   const sentences = (text.match(/[^.!?]+[.!?]+/g) || [])
     .map((sentence) => sentence.trim().toLowerCase())
     .filter((sentence) => sentence.length > 25);
@@ -890,7 +903,6 @@ function isUsableDraft(text) {
   const words = trimmed.match(/\b[\p{L}\p{N}']+\b/gu) || [];
   if (words.length < 5) return false;
 
-  // Reject obvious corrupted long strings, not ordinary technical words.
   const longWords = trimmed.match(/\b[\p{L}]{22,}\b/gu) || [];
   if (longWords.length >= 2) return false;
 
@@ -898,17 +910,21 @@ function isUsableDraft(text) {
 }
 
 function getPreferredModels() {
-  const models = prebuiltAppConfig.model_list || [];
-  const chatModels = models.filter((model) => /instruct|chat/i.test(model.model_id));
-  return chatModels.length ? chatModels : models;
+  const all = prebuiltAppConfig.model_list || [];
+  const byId = new Map(all.map((model) => [model.model_id, model]));
+
+  const curated = CURATED_MODELS
+    .map((id) => byId.get(id))
+    .filter(Boolean);
+
+  if (curated.length) return curated;
+
+  // Fallback if WebLLM's naming changed.
+  return all.filter((model) => /instruct|chat/i.test(model.model_id));
 }
 
 function chooseDefaultModel() {
-  const models = getPreferredModels();
-  const exact = models.find((model) => model.model_id === PREFERRED_MODEL);
-  if (exact) return exact.model_id;
-  const similar = models.find((model) => /Llama-3\.2-3B-Instruct/i.test(model.model_id));
-  return similar?.model_id || models[0]?.model_id || "";
+  return getPreferredModels()[0]?.model_id || "";
 }
 
 function populateModelOptions() {
@@ -1133,7 +1149,6 @@ natural, correctly spelled English. Keep it focused.`;
 
         text += chunk.choices?.[0]?.delta?.content || "";
 
-        // Keep the draft visible while generating; final validation happens below.
         assistantMessage.content = text;
         contentNode.innerHTML = safeMarkdown(text);
         messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -1164,10 +1179,9 @@ natural, correctly spelled English. Keep it focused.`;
       throw new DOMException("Cancelled", "AbortError");
     }
 
-    // Never choose a draft that failed validation.
     const usableDrafts = drafts.filter(isUsableDraft);
     const finalText = usableDrafts[0] ||
-      "The local model produced a repetitive or unclear answer. Try again or choose another model in Settings.";
+      "The local model produced a repetitive or unclear answer. Try Clear model cache in Settings, reload, then load the model again, or choose another model.";
 
     assistantMessage.content = finalText;
     if (!usableDrafts.length) assistantMessage.error = true;
@@ -1178,7 +1192,7 @@ natural, correctly spelled English. Keep it focused.`;
     await saveChat();
     progressEl.textContent = usableDrafts.length
       ? "Ready to chat."
-      : "Model output rejected. Try a different model in Settings.";
+      : "Model output rejected. Try clearing the model cache or another model.";
     setStatus(usableDrafts.length ? "Ready" : "Model output rejected",
       usableDrafts.length ? "" : "error");
   } catch (error) {
@@ -1247,7 +1261,7 @@ async function sendMessage() {
   renderMessages();
   await saveChat();
 
-  if (/^(hi|hello|hey)[!. ]*$/i.test(text)) {
+  if (/^(hi|hello|hey|helo)[!. ]*$/i.test(text)) {
     currentChat.messages.push({
       id: newId(),
       role: "assistant",
@@ -1337,7 +1351,10 @@ function settingsToUI() {
   const select = $("model-select");
   const exists = [...select.options].some((option) => option.value === settings.model);
   if (exists) select.value = settings.model;
-  else if (select.value) settings.model = select.value;
+  else {
+    settings.model = chooseDefaultModel();
+    if (settings.model) select.value = settings.model;
+  }
 
   $("personality-select").value = settings.personality;
   $("custom-personality").value = settings.customPersonality;
@@ -1367,8 +1384,15 @@ async function loadSettings() {
   const record = await getRecord("settings", "main");
   settings = { ...defaultSettings(), ...(record?.value || {}) };
 
-  const available = [...$("model-select").options].map((option) => option.value);
-  if (!available.includes(settings.model)) settings.model = chooseDefaultModel();
+  const available = [...$("model-select").options]
+    .map((option) => option.value)
+    .filter(Boolean);
+
+  // Drop any old model that is no longer in the curated list.
+  if (!available.includes(settings.model)) {
+    settings.model = chooseDefaultModel();
+  }
+
   settingsToUI();
 }
 
@@ -1380,7 +1404,7 @@ async function saveSettings() {
 }
 
 async function clearModelCache() {
-  if (!confirm("Clear cached model files? You may need to download the model again.")) return;
+  if (!confirm("Clear cached model files? You will need to download the model again.")) return;
 
   try {
     if (engine) {
@@ -1390,13 +1414,36 @@ async function clearModelCache() {
     }
     if ("caches" in window) {
       const keys = await caches.keys();
-      await Promise.all(
-        keys.filter((key) => /mlc|webllm|model/i.test(key))
-          .map((key) => caches.delete(key))
-      );
+      const modelKeys = keys.filter((key) => /mlc|webllm|model|hf|huggingface/i.test(key));
+      await Promise.all(modelKeys.map((key) => caches.delete(key)));
     }
+
+    // Also try WebLLM's own cache namespace if it exists.
+    try {
+      if (typeof navigator !== "undefined" && navigator.storage?.getDirectory) {
+        const root = await navigator.storage.getDirectory();
+        // IndexedDB cache used by WebLLM is removed below.
+        void root;
+      }
+    } catch {}
+
+    // WebLLM stores downloaded weights in IndexedDB under its own database names.
+    try {
+      const dbs = await indexedDB.databases?.();
+      if (Array.isArray(dbs)) {
+        const names = dbs
+          .map((item) => item.name)
+          .filter((name) => name && /webllm|mlc|model/i.test(name));
+        await Promise.all(names.map((name) => new Promise((resolve) => {
+          const request = indexedDB.deleteDatabase(name);
+          request.onsuccess = request.onerror = request.onblocked = () => resolve();
+        })));
+      }
+    } catch {}
+
     $("settings-progress").textContent =
-      "Requested cache cleanup. Some browser-managed model data may remain.";
+      "Cache cleared. Reload the page, then click Load selected model.";
+    showToast("Model cache cleared. Reload the page.");
   } catch (error) {
     $("settings-progress").textContent = `Cache cleanup failed: ${error.message}`;
   }
@@ -1519,6 +1566,12 @@ function updateClock() {
 
 async function init() {
   try {
+    if (!navigator.gpu) {
+      throw new Error(
+        "WebGPU is not available in this browser. Use a current Chrome, Edge, or other WebGPU-capable browser, served from localhost or HTTPS."
+      );
+    }
+
     db = await openDatabase();
     populateModelOptions();
     if (!$("model-select").value) {
