@@ -517,13 +517,13 @@ const PERSONALITIES = {
 };
 
 const SMALL_TALK = [
-  [/^(h+e+l+o+|h+i+y*a*|h+e+y+|y+o+|hel+o+)[!. ]*$/i, "Hello! How can I help?"],
-  [/^(thanks|thank you|thx|ty|cheers)[!. ]*$/i, "You're welcome!"],
-  [/^(ok|okay|k|kk|alright)[!. ]*$/i, "👍"],
-  [/^(aw+|aww+|awww+)[!. ]*$/i, "😊"],
-  [/^(lol|lmao|haha+|hehe+)[!. ]*$/i, "😄"],
-  [/^(nice|cool|great|awesome)[!. ]*$/i, "👍"],
-  [/^(what|huh|eh|hm+|wut|what\?)\??$/i, "What would you like to know?"]
+  [/^(h+e+l+o+|h+i+y*a*|h+e+y+|y+o+|hel+o+)$/i, "Hello! How can I help?"],
+  [/^(thanks|thank you|thx|ty|cheers)$/i, "You're welcome!"],
+  [/^(ok|okay|k|kk|alright)$/i, "👍"],
+  [/^(aw+|aww+|awww+)$/i, "😊"],
+  [/^(lol|lmao|haha+|hehe+)$/i, "😄"],
+  [/^(nice|cool|great|awesome)$/i, "👍"],
+  [/^(what|huh|eh|hm+|wut|what\?)$/i, "What would you like to know?"]
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -802,9 +802,24 @@ function buildSystemPrompt() {
 }
 
 function buildRequestMessages() {
-  const history = currentChat.messages
+  let history = currentChat.messages
     .filter(isCleanHistoryMessage)
     .slice(-MAX_HISTORY_MESSAGES);
+
+  // WebLLM rejects a request whose last message is not from the user.
+  // Drop any trailing assistant messages (e.g. an error bubble) and make sure
+  // the newest user message is always included and always last.
+  while (history.length && history[history.length - 1].role !== "user") {
+    history.pop();
+  }
+
+  if (!history.length) {
+    const lastUser = [...currentChat.messages].reverse()
+      .find((message) => message.role === "user");
+    if (lastUser) history = [lastUser];
+  }
+
+  if (!history.length) return [];
 
   return [
     { role: "system", content: buildSystemPrompt() },
@@ -1102,6 +1117,12 @@ function cleanOutput(text, userText) {
 function isCleanHistoryMessage(message) {
   const content = String(message.content || "");
   if (!content.trim()) return false;
+
+  // Never filter user messages: the request must contain the latest user
+  // turn. Short messages like "no" would otherwise be dropped and the
+  // remaining history would end on an assistant message.
+  if (message.role === "user") return true;
+
   if (message.error) return false;
   if (JUNK_CHAR_RE.test(content)) return false;
   if (CHAR_RUN.test(content.slice(20))) return false;
@@ -1259,6 +1280,16 @@ function attachmentPrompt() {
     attachments.map((file) => `--- ${file.name} ---\n${file.text}`).join("\n\n");
 }
 
+// Strip trailing emoticons and punctuation so "Hello :D" matches "hello".
+function stripEmoticon(text) {
+  let out = String(text || "").trim();
+  for (let i = 0; i < 3; i++) {
+    out = out.replace(/[\s!.,?~]+$/u, "");
+    out = out.replace(/[:;=xX8]['’\-^]?[)D(OpP3\]\\/]+$/u, "");
+  }
+  return out.trim();
+}
+
 async function generateReply({ regenerateIndex = null } = {}) {
   if (busy || !currentChat) return;
 
@@ -1324,6 +1355,10 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
   try {
     const requestMessages = buildRequestMessages();
+    if (!requestMessages.some((message) => message.role === "user")) {
+      throw new Error("No user message to answer.");
+    }
+
     const userIndex = requestMessages.map((item) => item.role).lastIndexOf("user");
     if (userIndex >= 0) requestMessages[userIndex].content += attachmentPrompt();
 
@@ -1365,6 +1400,14 @@ async function generateReply({ regenerateIndex = null } = {}) {
     async function makeDraft(rethink = false) {
       const messages = requestMessages.map((message) => ({ ...message }));
 
+      // Safety net: the chat API requires the final message to be the user's.
+      if (!messages.length || messages[messages.length - 1].role !== "user") {
+        messages.push({
+          role: "user",
+          content: String(lastUser.content || "Hello")
+        });
+      }
+
       if (rethink) {
         messages[0].content += `
 
@@ -1392,6 +1435,10 @@ names or foreign-sounding words.`;
         } catch (engineError) {
           if (controller.signal.aborted || runId !== generationId) {
             throw new DOMException("Cancelled", "AbortError");
+          }
+          // Only retry transient "busy" errors; rethrow anything about messages.
+          if (/last message|messages/i.test(String(engineError?.message || ""))) {
+            throw engineError;
           }
           if (attempt === 3) throw engineError;
           await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
@@ -1550,8 +1597,9 @@ async function sendMessage() {
   renderMessages();
   await saveChat();
 
+  const plain = stripEmoticon(text);
   for (const [pattern, reply] of SMALL_TALK) {
-    if (pattern.test(text)) {
+    if (pattern.test(plain)) {
       currentChat.messages.push(quickReply(reply));
       renderMessages();
       await saveChat();
