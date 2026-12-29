@@ -1374,21 +1374,42 @@ English. Do not repeat words, suffixes, phrases, or sentences. Do not invent
 names or foreign-sounding words.`;
       }
 
+      // If a previous generation is still winding down the engine can throw
+      // "already running"; retry the create call a few times before giving up.
+      let stream;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          stream = await activeEngine.chat.completions.create({
+            messages,
+            temperature: rethink ? 0.9 : 0.6,
+            top_p: 0.9,
+            frequency_penalty: 0.4,
+            presence_penalty: 0.4,
+            max_tokens: limits.tokens,
+            stream: true
+          });
+          break;
+        } catch (engineError) {
+          if (controller.signal.aborted || runId !== generationId) {
+            throw new DOMException("Cancelled", "AbortError");
+          }
+          if (attempt === 3) throw engineError;
+          await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+        }
+      }
+
       let text = "";
-      const stream = await activeEngine.chat.completions.create({
-        messages,
-        temperature: rethink ? 0.9 : 0.6,
-        top_p: 0.9,
-        frequency_penalty: 0.4,
-        presence_penalty: 0.4,
-        max_tokens: limits.tokens,
-        stream: true
-      });
+
+      // When a draft goes bad we stop appending but keep draining the stream,
+      // so the engine finishes normally and stays usable for the next attempt.
+      let stopped = false;
 
       for await (const chunk of stream) {
         if (controller.signal.aborted || runId !== generationId) {
           throw new DOMException("Cancelled", "AbortError");
         }
+
+        if (stopped) continue;
 
         text += chunk.choices?.[0]?.delta?.content || "";
 
@@ -1398,11 +1419,9 @@ names or foreign-sounding words.`;
 
         if (text.length >= limits.chars) {
           text = text.slice(0, limits.chars);
-          break;
-        }
-        if (hasRunawayRepetition(text)) {
-          try { activeEngine.interruptGenerate?.(); } catch {}
-          break;
+          stopped = true;
+        } else if (hasRunawayRepetition(text)) {
+          stopped = true;
         }
       }
 
@@ -1415,8 +1434,11 @@ names or foreign-sounding words.`;
     const firstRaw = await makeDraft(false);
     drafts.push(cleanOutput(firstRaw, lastUser.content));
 
+    const tinyModel = /360M|0\.5B|-1B-|1\.5B|1\.7B|SmolLM2-1/i.test(settings.model);
+    const maxRetries = tinyModel ? 1 : 2;
+
     let attempts = 0;
-    while (attempts < 2 && Date.now() < retryDeadline) {
+    while (attempts < maxRetries && Date.now() < retryDeadline) {
       const best = drafts.find((draft) =>
         isUsableDraft(draft) && !isLowQualityProse(draft));
       if (best) break;
@@ -1462,7 +1484,9 @@ names or foreign-sounding words.`;
         await saveChat();
       } else {
         assistantMessage.content =
-          "Could not generate a response. Check the model and browser console, then try again.";
+          "Could not generate a response: " +
+          (error?.message || "unknown error") +
+          ". Try again, or pick a 3B model in Settings.";
         assistantMessage.error = true;
         if (assistantNode) {
           assistantNode.classList.add("error-message");
