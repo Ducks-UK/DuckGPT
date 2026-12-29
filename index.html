@@ -405,8 +405,7 @@ header {
       <div class="setting full">
         <label for="model-select">Local chat model</label>
         <select id="model-select"></select>
-        <small>Small models (360M, 1B) loop and repeat. Use a 3B model for normal answers.
-          If replies are garbled, use Clear model cache, reload, then load the model again.</small>
+        <small id="model-info">Loading model list…</small>
       </div>
       <div class="setting full">
         <label for="personality-select">Personality</label>
@@ -473,15 +472,85 @@ const BROKEN_MODEL_MESSAGE =
 const CURATED_MODELS = [
   "Qwen2.5-3B-Instruct-q4f16_1-MLC",
   "Llama-3.2-3B-Instruct-q4f16_1-MLC",
-  "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
-  "Llama-3.2-1B-Instruct-q4f16_1-MLC",
-  "SmolLM2-1.7B-Instruct-q4f16_1-MLC",
-  "SmolLM2-360M-Instruct-q4f16_1-MLC",
   "Phi-3.5-mini-instruct-q4f16_1-MLC",
   "gemma-2-2b-it-q4f16_1-MLC",
+  "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
   "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC",
+  "SmolLM2-1.7B-Instruct-q4f16_1-MLC",
+  "Llama-3.2-1B-Instruct-q4f16_1-MLC",
+  "SmolLM2-360M-Instruct-q4f16_1-MLC",
   "Mistral-7B-Instruct-v0.3-q4f16_1-MLC"
 ];
+
+const DEFAULT_MODEL_ID = "Qwen2.5-3B-Instruct-q4f16_1-MLC";
+
+// name: shown in the picker
+// smarts: 1-5 stars
+// size: download size on first load
+// firstLoad: time for the first download + load
+// cachedLoad: startup time once the model is cached
+const MODEL_INFO = {
+  "Qwen2.5-3B-Instruct-q4f16_1-MLC": {
+    name: "Qwen2.5 3B",
+    smarts: 5, size: "~2.0 GB",
+    firstLoad: "~2 min first time", cachedLoad: "~5 s",
+    note: "Recommended — the best balance of smart and fast."
+  },
+  "Llama-3.2-3B-Instruct-q4f16_1-MLC": {
+    name: "Llama 3.2 3B",
+    smarts: 4, size: "~2.0 GB",
+    firstLoad: "~2 min first time", cachedLoad: "~5 s",
+    note: "Good all-rounder, a little weaker than Qwen 3B."
+  },
+  "Phi-3.5-mini-instruct-q4f16_1-MLC": {
+    name: "Phi 3.5 mini",
+    smarts: 4, size: "~2.2 GB",
+    firstLoad: "~2-3 min first time", cachedLoad: "~6 s",
+    note: "Prefers short answers and sometimes stops mid-sentence."
+  },
+  "gemma-2-2b-it-q4f16_1-MLC": {
+    name: "Gemma 2 2B",
+    smarts: 3, size: "~1.4 GB",
+    firstLoad: "~1.5 min first time", cachedLoad: "~4 s",
+    note: "Light and quick, simpler answers than the 3B models."
+  },
+  "Qwen2.5-1.5B-Instruct-q4f16_1-MLC": {
+    name: "Qwen2.5 1.5B",
+    smarts: 3, size: "~1.0 GB",
+    firstLoad: "~1 min first time", cachedLoad: "~4 s",
+    note: "Fast starter, noticeably less capable."
+  },
+  "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC": {
+    name: "Qwen2.5 Coder 1.5B",
+    smarts: 3, size: "~1.0 GB",
+    firstLoad: "~1 min first time", cachedLoad: "~4 s",
+    note: "Tuned for code, weaker at general chat."
+  },
+  "SmolLM2-1.7B-Instruct-q4f16_1-MLC": {
+    name: "SmolLM2 1.7B",
+    smarts: 2, size: "~1.0 GB",
+    firstLoad: "~1 min first time", cachedLoad: "~4 s",
+    note: "Small and quick, but basic answers."
+  },
+  "Llama-3.2-1B-Instruct-q4f16_1-MLC": {
+    name: "Llama 3.2 1B",
+    smarts: 2, size: "~0.7 GB",
+    firstLoad: "~1 min first time", cachedLoad: "~3 s",
+    note: "Weak — loops and repeats. Not recommended for chat."
+  },
+  "SmolLM2-360M-Instruct-q4f16_1-MLC": {
+    name: "SmolLM2 360M",
+    smarts: 1, size: "~0.3 GB",
+    firstLoad: "~30 s first time", cachedLoad: "~2 s",
+    note: "Smallest and fastest, but echoes and garbles words."
+  },
+  "Mistral-7B-Instruct-v0.3-q4f16_1-MLC": {
+    name: "Mistral 7B",
+    smarts: 5, size: "~4.5 GB",
+    firstLoad: "~5-8 min first time", cachedLoad: "~12 s",
+    note: "Smartest, but heavy — slow unless you have a strong GPU."
+  }
+};
 
 const MODE_LIMITS = {
   normal: { chars: 3000, tokens: 500 },
@@ -956,14 +1025,14 @@ function looksMetaConfused(text) {
   return META_CONFUSION_RE.test(text);
 }
 
-// Same 4+ letter chunk showing up again within a short distance, e.g.
-// "alsootok ... aotokok ... orotok". Catches repeats hidden inside words.
-function findLocalCharRepeat(text, n = 4, window = 60) {
+// Same 5+ letter chunk showing up again within a very short distance,
+// e.g. "alsootok ... aotokok ... orotok". Catches repeats hidden inside
+// words without flagging normal English ("cake" vs "take").
+function findLocalCharRepeat(text, n = 5, window = 16) {
   const last = new Map();
   for (let i = 0; i + n <= text.length; i++) {
     const gram = text.slice(i, i + n).toLowerCase();
-    if (!/^[\p{L}\p{N}']+$/u.test(gram)) continue;
-    if (!/[\p{L}]{2,}/u.test(gram)) continue;
+    if (!/^[\p{L}]+$/u.test(gram)) continue;   // letters only, no spaces
     const prev = last.get(gram);
     if (prev !== undefined && i - prev <= window) return i;
     last.set(gram, i);
@@ -1167,8 +1236,50 @@ function getPreferredModels() {
   return all.filter((model) => /instruct|chat/i.test(model.model_id));
 }
 
+function stars(smarts) {
+  const n = Math.max(0, Math.min(5, smarts || 0));
+  return "★".repeat(n) + "☆".repeat(5 - n);
+}
+
+function modelInfoFor(id) {
+  if (MODEL_INFO[id]) return MODEL_INFO[id];
+  return {
+    name: String(id || "")
+      .replace(/-(q4f16_1|q4f32_1|q0f16)-MLC$/, "")
+      .replace("-Instruct", ""),
+    smarts: 3,
+    size: "?",
+    firstLoad: "?",
+    cachedLoad: "?",
+    note: ""
+  };
+}
+
+function modelOptionLabel(id) {
+  const info = modelInfoFor(id);
+  const rec = id === DEFAULT_MODEL_ID ? " (Recommended)" : "";
+  return `${info.name}${rec} — smart ${stars(info.smarts)} · starts in ${info.cachedLoad}`;
+}
+
+function updateModelInfo() {
+  const infoEl = $("model-info");
+  if (!infoEl) return;
+  const id = $("model-select").value;
+  if (!id) {
+    infoEl.textContent = "No supported models found.";
+    return;
+  }
+  const info = modelInfoFor(id);
+  infoEl.textContent =
+    `${info.name}: smartness ${stars(info.smarts)}. ` +
+    `First load downloads ${info.size} (${info.firstLoad}); after that it starts in ${info.cachedLoad}. ` +
+    (info.note || "");
+}
+
 function chooseDefaultModel() {
-  return getPreferredModels()[0]?.model_id || "";
+  const models = getPreferredModels();
+  const preferred = models.find((model) => model.model_id === DEFAULT_MODEL_ID);
+  return preferred?.model_id || models[0]?.model_id || "";
 }
 
 function populateModelOptions() {
@@ -1182,6 +1293,7 @@ function populateModelOptions() {
     option.textContent = "No supported models found";
     select.append(option);
     select.disabled = true;
+    updateModelInfo();
     return;
   }
 
@@ -1189,10 +1301,11 @@ function populateModelOptions() {
   for (const model of models) {
     const option = document.createElement("option");
     option.value = model.model_id;
-    option.textContent = model.model_id;
+    option.textContent = modelOptionLabel(model.model_id);
     select.append(option);
   }
   select.value = chooseDefaultModel();
+  updateModelInfo();
 }
 
 async function loadModel(modelId = settings.model) {
@@ -1690,6 +1803,8 @@ function settingsToUI() {
     if (settings.model) select.value = settings.model;
   }
 
+  updateModelInfo();
+
   $("personality-select").value = settings.personality;
   $("custom-personality").value = settings.customPersonality;
   $("custom-personality-wrap").hidden = settings.personality !== "custom";
@@ -1788,6 +1903,13 @@ $("mode-select").addEventListener("change", async () => {
   settings.mode = $("mode-select").value;
   if (db) await putRecord("settings", { key: "main", value: settings });
   showToast(`${settings.mode} mode selected`);
+});
+
+$("model-select").addEventListener("change", async () => {
+  settings.model = $("model-select").value;
+  updateModelInfo();
+  if (db) await putRecord("settings", { key: "main", value: settings });
+  showToast("Model selected — it loads automatically on your next message.");
 });
 
 $("stop-button").addEventListener("click", stopGeneration);
