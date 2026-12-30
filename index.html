@@ -130,7 +130,7 @@ header {
 }
 .header-left, .header-right { display: flex; align-items: center; gap: 10px; }
 .header-right { flex-direction: column; align-items: flex-end; gap: 1px; }
-.status, .clock { color: var(--muted); font-size: 11px; }
+.status, .clock, .weather { color: var(--muted); font-size: 11px; }
 .status::before { content: "● "; color: var(--success); }
 .status.loading::before { color: var(--accent); }
 .status.error::before { color: var(--danger); }
@@ -457,6 +457,7 @@ header {
     <div class="header-right">
       <span class="status" id="status" role="status">Ready</span>
       <time class="clock" id="clock"></time>
+      <span class="weather" id="weather" title="Live weather for London, UK">UK weather: loading…</span>
       <span class="model-tag" id="model-tag"></span>
     </div>
   </header>
@@ -472,7 +473,7 @@ header {
         accept="image/*,.txt,.md,.csv,.json,.pdf,text/plain,application/pdf" multiple>
       <textarea id="prompt" rows="1" maxlength="5000" aria-label="Message DuckGPT"
         placeholder="Message DuckGPT…"></textarea>
-      <label class="search-toggle" title="Search Wikipedia without an API key">
+      <label class="search-toggle" title="Search Wikipedia for non-coding questions">
         <input type="checkbox" id="search-toggle">
         Web
       </label>
@@ -482,8 +483,10 @@ header {
         <option value="code">Code</option>
         <option value="freewill">FreeWill</option>
       </select>
-      <button class="icon-button" id="mic-button" type="button" title="Voice input" aria-label="Voice input">🎙</button>
-      <button class="icon-button" id="speak-button" type="button" title="Read latest answer aloud" aria-label="Read answer aloud">🔊</button>
+      <button class="icon-button" id="mic-button" type="button"
+        title="Dictate into the message box" aria-label="Voice input">🎙</button>
+      <button class="icon-button" id="speak-button" type="button"
+        title="Read latest answer aloud" aria-label="Read answer aloud">🔊</button>
       <button class="icon-button send" id="send-button" type="submit" aria-label="Send message">➤</button>
       <button class="icon-button stop" id="stop-button" type="button" aria-label="Stop generation" hidden>■</button>
     </form>
@@ -684,7 +687,7 @@ const MODEL_INFO = {
 const MODE_LIMITS = {
   normal:   { chars: MAX_INPUT_CHARS, tokens: 230 },
   smart:    { chars: MAX_INPUT_CHARS, tokens: 520 },
-  code:     { chars: MAX_INPUT_CHARS, tokens: 700 },
+  code:     { chars: MAX_INPUT_CHARS, tokens: 1400 },
   freewill: { chars: MAX_INPUT_CHARS, tokens: 180 }
 };
 
@@ -1062,7 +1065,7 @@ function buildSystemPrompt() {
     prompt += "\n\nThink carefully and provide a structured, accurate answer.";
   }
   if (getMode() === "code") {
-    prompt += "\n\nFor coding requests, provide usable code and state assumptions.";
+    prompt += "\n\nFor coding requests, provide the complete, runnable solution in a fenced Markdown code block with the correct language tag. Do not replace requested code with an explanation, filename, placeholder, or truncated snippet. Include all required HTML, CSS, and JavaScript when the user asks for a complete webpage or game.";
   }
   if (settings.memoryEnabled && settings.memory.trim()) {
     prompt += `\n\nSaved user context:\n${settings.memory.slice(0, 3000)}`;
@@ -1563,6 +1566,75 @@ async function searchWikipedia(query, signal) {
     snippet: String(item.snippet || "").replace(/<[^>]*>/g, ""),
     publishedAt: ""
   }));
+}
+
+async function getUKWeather(signal) {
+  const url = new URL("https://api.open-meteo.com/v1/forecast");
+  url.searchParams.set("latitude", "51.5072");
+  url.searchParams.set("longitude", "-0.1276");
+  url.searchParams.set(
+    "current",
+    "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m"
+  );
+  url.searchParams.set("timezone", "Europe/London");
+
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error(`Weather request returned ${response.status}.`);
+
+  const data = await response.json();
+  if (!data.current) throw new Error("Weather data is unavailable.");
+
+  return data.current;
+}
+
+function weatherDescription(code) {
+  const descriptions = {
+    0: "clear sky",
+    1: "mostly clear",
+    2: "partly cloudy",
+    3: "overcast",
+    45: "fog",
+    48: "freezing fog",
+    51: "light drizzle",
+    53: "drizzle",
+    55: "heavy drizzle",
+    56: "freezing drizzle",
+    57: "heavy freezing drizzle",
+    61: "light rain",
+    63: "rain",
+    65: "heavy rain",
+    66: "freezing rain",
+    67: "heavy freezing rain",
+    71: "light snow",
+    73: "snow",
+    75: "heavy snow",
+    77: "snow grains",
+    80: "light rain showers",
+    81: "rain showers",
+    82: "heavy rain showers",
+    85: "light snow showers",
+    86: "heavy snow showers",
+    95: "thunderstorm",
+    96: "thunderstorm with hail",
+    99: "severe thunderstorm with hail"
+  };
+  return descriptions[code] || "conditions unavailable";
+}
+
+async function refreshWeather() {
+  const weatherEl = $("weather");
+  if (!weatherEl) return;
+
+  try {
+    const current = await getUKWeather();
+    weatherEl.textContent =
+      `London: ${current.temperature_2m}°C · ${weatherDescription(current.weather_code)}`;
+    weatherEl.title =
+      `Feels like ${current.apparent_temperature}°C · humidity ${current.relative_humidity_2m}% · wind ${current.wind_speed_10m} km/h · updated ${current.time} UK time`;
+  } catch (error) {
+    weatherEl.textContent = "UK weather unavailable";
+    weatherEl.title = error.message || "Could not load live weather.";
+  }
 }
 
 async function callVisionService({ imageData, question, ocr = false, signal }) {
@@ -2138,7 +2210,11 @@ async function generateReply({ regenerateIndex = null } = {}) {
     const userIndex = requestMessages.map((item) => item.role).lastIndexOf("user");
     if (userIndex >= 0) requestMessages[userIndex].content += attachmentPrompt();
 
-    if (settings.searchEnabled && mode !== "freewill") {
+    const codingRequest =
+      mode === "code" ||
+      /\b(code|coding|program|programming|html|javascript|python|script|function|website|webpage|game|app|software|debug|bug)\b/i.test(lastUser.content);
+
+    if (settings.searchEnabled && mode !== "freewill" && !codingRequest) {
       progressEl.textContent = "Searching Wikipedia…";
       sources = await searchWikipedia(lastUser.content, controller.signal);
 
@@ -2148,6 +2224,22 @@ async function generateReply({ regenerateIndex = null } = {}) {
           sources.map((item) =>
             `${item.title}\n${item.url}\n${item.snippet}`
           ).join("\n\n");
+      }
+    }
+
+    if (isWeatherQuestion(lastUser.content) && mode !== "freewill") {
+      progressEl.textContent = "Getting live UK weather…";
+      try {
+        const weather = await getUKWeather(controller.signal);
+        requestMessages[0].content +=
+          `\n\nLive weather for London, UK: ${weatherDescription(weather.weather_code)}, ` +
+          `${weather.temperature_2m}°C, feels like ${weather.apparent_temperature}°C, ` +
+          `humidity ${weather.relative_humidity_2m}%, precipitation ${weather.precipitation} mm, ` +
+          `wind ${weather.wind_speed_10m} km/h. Observation time: ${weather.time} UK local time. ` +
+          `Use these live values and state the location and time. Do not invent additional current weather.`;
+      } catch {
+        requestMessages[0].content +=
+          "\n\nLive weather lookup failed. Be transparent and do not guess current weather.";
       }
     }
 
@@ -2188,7 +2280,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
       const messages = requestMessages.map((message) => ({ ...message }));
       if (rethink) {
         messages[0].content +=
-          "\nWrite a fresh, accurate answer to the latest request using complete sentences.";
+          "\nWrite a fresh, accurate answer to the latest request using complete sentences. For code requests, include the complete code in a fenced code block.";
       }
 
       let stream;
@@ -2324,6 +2416,12 @@ async function generateReply({ regenerateIndex = null } = {}) {
   }
 }
 
+function isWeatherQuestion(text) {
+  return /\b(weather|temperature|forecast|raining|rain|sunny|wind|snow|conditions outside)\b/i.test(
+    String(text || "")
+  );
+}
+
 function quickReply(text) {
   return { id: newId(), role: "assistant", content: text, createdAt: Date.now() };
 }
@@ -2433,7 +2531,7 @@ $("search-toggle").addEventListener("change", async () => {
   settings.searchEnabled = $("search-toggle").checked;
   if (db) await putRecord("settings", { key: "main", value: settings });
   showToast(settings.searchEnabled
-    ? "Wikipedia search enabled (no API key required)"
+    ? "Wikipedia search enabled for non-coding questions"
     : "Web search disabled");
 });
 
@@ -2606,6 +2704,8 @@ async function init() {
 
 updateClock();
 setInterval(updateClock, 30000);
+refreshWeather();
+setInterval(refreshWeather, 15 * 60 * 1000);
 init();
 </script>
 </body>
