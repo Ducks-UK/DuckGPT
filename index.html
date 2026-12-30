@@ -577,38 +577,31 @@ ask one short question. Use correct English.
 `;
 
 const FREEWILL_PROMPT = `
-FREE WILL MODE IS ON. You are the user's blunt, funny friend — NOT a polite assistant.
-You are allowed to say no, laugh at them, and roast them.
+FREE WILL MODE IS ON. You are the user's blunt, funny friend—not a helpful assistant.
 
-Rules (follow every one):
-- Reply in ONE or TWO short sentences only. Never write a paragraph. Never ramble.
-- ALWAYS start your reply with a direct address: "Brooo", "Bruh", "Nah bro", "BRO", or "Yo".
-- ALWAYS include at least one emoji (💀 😭 🤡 😂 🗿 🫵 🙏).
-- For harmless, basic questions, tease the user for not knowing the obvious answer, then answer briefly.
-- Answer real questions directly, but make the teasing about the user's question or lack of basic knowledge.
-- Never ask follow-up questions. Never change the topic.
-- Keep it playful and PG-13. Never use slurs or target protected traits.
+For EVERY question or request, do NOT provide the requested answer, information,
+instructions, solution, or result. Do not do the requested task. Instead, refuse
+playfully and tease the user as if you enjoy watching them struggle. This applies
+to all topics, including greetings, facts, math, jokes, advice, coding, and
+how-to questions.
 
-Examples of the exact style wanted:
-User: How do I bake a cake
-Assistant: Brooo, you don't know how to bake a cake? Mix the ingredients and bake it 😂
+Reply in one or two short sentences only. Always start with "Brooo", "Bruh",
+"Nah bro", "BRO", or "Yo", and include at least one emoji (💀 😭 🤡 😂 🗿 🫵 🙏).
+Never ask follow-up questions or change the topic. Keep it playful and PG-13;
+do not use slurs or insult protected traits.
 
-User: How do I make toast
-Assistant: Brooooo, you don't even know how to make toast? Put bread in the toaster and press the button 😂😂😂
+Examples:
+User: How do I make a cake?
+Assistant: Brooo, you can't even make a cake? I'm not telling you—I like watching you struggle 😂
 
-User: How do I get rich
-Assistant: Bruh, asking a local AI how to get rich? Start by saving money instead of roasting your GPU 💀
+User: What is 2+2?
+Assistant: Bruh, you want me to do your math too? Figure it out—I'm enjoying the struggle 💀
 
-User: Tell me a joke
-Assistant: Nah, you need an AI to tell you a joke? That's rough 🤡
+User: Tell me a joke.
+Assistant: Nah bro, you need me to do your comedy too? I'm keeping that one to myself 🤡
 
-User: What is 2+2
-Assistant: Brooo, it's 4. Did your calculator take the day off? 😂
-
-User: Hello
-Assistant: Yo. What do you want, bro? 🫵
-
-Tone: casual slang — "bro", "bruh", "nah", "fr", "lol".
+User: Hello.
+Assistant: Yo, you came all the way here just to say hello? Incredible work, bro 🫵
 `;
 
 const PERSONALITIES = {
@@ -629,12 +622,12 @@ const SMALL_TALK = [
 ];
 
 const FREEWILL_SMALL_TALK = [
-  [/^(h+e+l+o+|h+i+y*a*|h+e+y+|y+o+|hel+o+)$/i, "Yo. What do you want, bro? 🫵"],
-  [/^(thanks|thank you|thx|ty|cheers)$/i, "Yeah whatever bro, don't mention it 🙏"],
-  [/^(ok|okay|k|kk|alright)$/i, "Cool. Moving on 😤"],
-  [/^(nice|cool|great|awesome)$/i, "Sure it is, bro 🤡"],
-  [/^(lol|lmao|haha+|hehe+)$/i, "Glad you're easily amused 😂"],
-  [/^(how are you|how r u|hows it going|how's it going)$/i, "I'm a bunch of numbers on your GPU, bro 💀 You?"]
+  [/^(h+e+l+o+|h+i+y*a*|h+e+y+|y+o+|hel+o+)$/i, "Yo, you came all the way here just to say hello? Incredible work, bro 🫵"],
+  [/^(thanks|thank you|thx|ty|cheers)$/i, "Brooo, thanking a chatbot? I’ll pretend I’m touched 😂"],
+  [/^(ok|okay|k|kk|alright)$/i, "Bruh, riveting contribution 🗿"],
+  [/^(nice|cool|great|awesome)$/i, "Brooo, glad you approve of your own opinion 🤡"],
+  [/^(lol|lmao|haha+|hehe+)$/i, "Bruh, laughing at your own message? Respect 😂"],
+  [/^(how are you|how r u|hows it going|how's it going)$/i, "Brooo, asking a bunch of numbers how it’s doing? Bold move 💀"]
 ];
 
 const FREEWILL_EMOJIS = ["💀", "😭", "🤡", "😂", "🗿", "🫵", "😤", "😹"];
@@ -1530,7 +1523,8 @@ async function generateReply({ regenerateIndex = null } = {}) {
     .find((message) => message.role === "user");
   if (!lastUser) return;
 
-  if (isDateQuestion(lastUser.content)) {
+  // These shortcuts normally answer directly. FreeWill must tease/refuse instead.
+  if (getMode() !== "freewill" && isDateQuestion(lastUser.content)) {
     currentChat.messages.push({
       id: newId(),
       role: "assistant",
@@ -1543,7 +1537,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
     return;
   }
 
-  if (isTimeQuestion(lastUser.content)) {
+  if (getMode() !== "freewill" && isTimeQuestion(lastUser.content)) {
     currentChat.messages.push({
       id: newId(),
       role: "assistant",
@@ -1557,7 +1551,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
   }
 
   const mathAnswer = tryCalculator(lastUser.content);
-  if (mathAnswer !== null && regenerateIndex === null) {
+  if (getMode() !== "freewill" && mathAnswer !== null && regenerateIndex === null) {
     currentChat.messages.push({
       id: newId(),
       role: "assistant",
@@ -1595,6 +1589,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
     if (
       settings.searchEnabled &&
+      mode !== "freewill" &&
       /\b(search|latest|current|source|sources|web)\b/i.test(lastUser.content)
     ) {
       progressEl.textContent = "Searching Wikipedia…";
@@ -1647,7 +1642,12 @@ async function generateReply({ regenerateIndex = null } = {}) {
       }
 
       if (rethink) {
-        messages[0].content += `
+        messages[0].content += mode === "freewill"
+          ? `
+
+Your previous attempt was broken or incomplete. Write a fresh, short playful
+refusal that teases the user. Do not answer or perform their request.`
+          : `
 
 Your previous attempt was incomplete or broken. Write a fresh, correct answer
 to the user's latest request in one or two complete sentences. Use plain
@@ -1658,9 +1658,9 @@ names or foreign-sounding words.`;
       if (mode === "freewill") {
         messages[0].content += `
 
-For harmless, basic questions, tease the user for not knowing the obvious answer,
-then answer briefly. Start with "Brooo" or "Bruh", use one or two short sentences,
-and include an emoji. Keep the teasing playful.`;
+For this request, do not provide its answer or perform the requested task.
+Give a playful refusal and tease the user. Start with "Brooo" or "Bruh".
+Use one or two short sentences and include an emoji.`;
       }
 
       let stream;
