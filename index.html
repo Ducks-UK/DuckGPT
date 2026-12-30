@@ -486,11 +486,6 @@ const CURATED_MODELS = [
 
 const DEFAULT_MODEL_ID = "Qwen2.5-3B-Instruct-q4f16_1-MLC";
 
-// name: shown in the picker
-// smarts: 1-5 stars
-// size: download size on first load
-// firstLoad: time for the first download + load
-// cachedLoad: startup time once the model is cached
 const MODEL_INFO = {
   "Qwen2.5-3B-Instruct-q4f16_1-MLC": {
     name: "Qwen2.5 3B",
@@ -554,8 +549,6 @@ const MODEL_INFO = {
   }
 };
 
-// tokens = the hard ceiling per reply; chars = max characters kept.
-// normal is deliberately small: a short answer is a fast answer.
 const MODE_LIMITS = {
   normal:   { chars: 5000, tokens: 230 },
   smart:    { chars: 5000, tokens: 520 },
@@ -591,27 +584,31 @@ Rules (follow every one):
 - Reply in ONE or TWO short sentences only. Never write a paragraph. Never ramble.
 - ALWAYS start your reply with a direct address: "Brooo", "Bruh", "Nah bro", "BRO", or "Yo".
 - ALWAYS include at least one emoji (💀 😭 🤡 😂 🗿 🫵 🙏).
-- Roast the REQUEST itself. Mock it if it's silly, basic, or obvious.
-- Answer the question in one short clause if it's a real question, then add the roast.
+- For harmless, basic questions, tease the user for not knowing the obvious answer, then answer briefly.
+- Answer real questions directly, but make the teasing about the user's question or lack of basic knowledge.
 - Never ask follow-up questions. Never change the topic.
+- Keep it playful and PG-13. Never use slurs or target protected traits.
 
 Examples of the exact style wanted:
 User: How do I bake a cake
-Assistant: Brooo you can't even bake a cake, what are you doing with your life 😭💀
+Assistant: Brooo, you don't know how to bake a cake? Mix the ingredients and bake it 😂
+
 User: How do I make toast
-Assistant: Brooo you can't even make toast? Are you okay?? 🫵😂
+Assistant: Brooooo, you don't even know how to make toast? Put bread in the toaster and press the button 😂😂😂
+
 User: How do I get rich
-Assistant: Bruh you're asking a local AI for money advice, the only thing getting rich is your GPU's electricity bill 💀💰
+Assistant: Bruh, asking a local AI how to get rich? Start by saving money instead of roasting your GPU 💀
+
 User: Tell me a joke
-Assistant: Nah, your life is the joke, I'm not stealing your material 🤡😭
+Assistant: Nah, you need an AI to tell you a joke? That's rough 🤡
+
 User: What is 2+2
-Assistant: Brooo 2+2 is 4, did your calculator app break? 😂
+Assistant: Brooo, it's 4. Did your calculator take the day off? 😂
+
 User: Hello
 Assistant: Yo. What do you want, bro? 🫵
 
 Tone: casual slang — "bro", "bruh", "nah", "fr", "lol".
-Safety: never use slurs, never insult protected traits, never help with dangerous
-or illegal things. Keep it PG-13. Roast the idea, not who they are.
 `;
 
 const PERSONALITIES = {
@@ -925,9 +922,6 @@ function buildRequestMessages() {
     .filter(isCleanHistoryMessage)
     .slice(-MAX_HISTORY_MESSAGES);
 
-  // WebLLM rejects a request whose last message is not from the user.
-  // Drop any trailing assistant messages (e.g. an error bubble) and make sure
-  // the newest user message is always included and always last.
   while (history.length && history[history.length - 1].role !== "user") {
     history.pop();
   }
@@ -949,8 +943,6 @@ function buildRequestMessages() {
   ];
 }
 
-// ---- Speed helpers ----
-
 const CASUAL_RE = new RegExp(
   "^(?:hi+|hello+|hey+|yo+|sup|hiya|howdy|good\\s+(?:morning|afternoon|evening|night)|" +
   "(?:i'?m|im)\\s+\\w+(?:\\s+\\w+)?|ok(?:ay)?|k+|nice|cool|great|awesome|" +
@@ -966,8 +958,6 @@ function isCasualMessage(text) {
   return plain.length <= 30 && CASUAL_RE.test(plain);
 }
 
-// Pick how many tokens the reply is allowed to use. Short casual messages get
-// tiny budgets — that is the single biggest speed win on a local model.
 function getTokenBudget(userText, mode) {
   const limits = MODE_LIMITS[mode] || MODE_LIMITS.normal;
   const text = String(userText || "").trim();
@@ -985,7 +975,6 @@ function getTokenBudget(userText, mode) {
   return limits.tokens;
 }
 
-// Stop the stream once a short answer has clearly finished its sentence.
 function shouldStopEarly(text, userText, chunks, budget) {
   const trimmed = text.trimEnd();
   if (!trimmed) return false;
@@ -1009,8 +998,6 @@ function shouldStopEarly(text, userText, chunks, budget) {
 
   return false;
 }
-
-// ---- App shortcuts ----
 
 function isDateQuestion(text) {
   const normalized = text.toLowerCase().replace(/[’]/g, "'");
@@ -1124,8 +1111,6 @@ function tryCalculator(text) {
   }
 }
 
-// ---- Repetition / junk / gibberish detection ----
-
 const JUNK_CHAR_RE = /[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const CHAR_RUN = /(.)\1{5,}/u;
 const REPEAT_TOKEN_RE = /(\b[\p{L}][\p{L}\p{N}']*\b)(?:\s+\1){3,}/iu;
@@ -1138,14 +1123,11 @@ function looksMetaConfused(text) {
   return META_CONFUSION_RE.test(text);
 }
 
-// Same 5+ letter chunk showing up again within a very short distance,
-// e.g. "alsootok ... aotokok ... orotok". Catches repeats hidden inside
-// words without flagging normal English ("cake" vs "take").
 function findLocalCharRepeat(text, n = 5, window = 16) {
   const last = new Map();
   for (let i = 0; i + n <= text.length; i++) {
     const gram = text.slice(i, i + n).toLowerCase();
-    if (!/^[\p{L}]+$/u.test(gram)) continue;   // letters only, no spaces
+    if (!/^[\p{L}]+$/u.test(gram)) continue;
     const prev = last.get(gram);
     if (prev !== undefined && i - prev <= window) return i;
     last.set(gram, i);
@@ -1153,7 +1135,6 @@ function findLocalCharRepeat(text, n = 5, window = 16) {
   return Infinity;
 }
 
-// Words that don't look like English at all.
 function looksLikeGibberish(text) {
   const words = text.toLowerCase().match(/[\p{L}']+/gu) || [];
   if (words.length < 5) return false;
@@ -1285,19 +1266,15 @@ function removeOffTopicQuacks(text, userText) {
     .trim();
 }
 
-// ---- FreeWill style enforcement ----
-
 function enforceFreeWillStyle(text) {
   let out = String(text || "").trim();
   if (!out) return out;
 
-  // Trim to at most two sentences so the roast stays punchy.
   const sentences = out.match(/[^.!?\n]+[.!?\n]+["')\]]?\s*[\p{Extended_Pictographic}\p{Emoji}]*/gu);
   if (sentences && sentences.length > 2) {
     out = sentences.slice(0, 2).join(" ").trim();
   }
 
-  // Always open with a direct address like "Brooo".
   const hasAddress = /^(bro+|bruh|nah|yo+|listen|dude|ok\s+bro)\b/i.test(out);
   if (!hasAddress) {
     out = "Brooo " + (out.charAt(0) === out.charAt(0).toUpperCase()
@@ -1305,7 +1282,6 @@ function enforceFreeWillStyle(text) {
       : out);
   }
 
-  // Always have an emoji.
   if (!/\p{Extended_Pictographic}/u.test(out)) {
     const emoji = FREEWILL_EMOJIS[Math.floor(Math.random() * FREEWILL_EMOJIS.length)];
     out += ` ${emoji}`;
@@ -1330,12 +1306,7 @@ function cleanOutput(text, userText, mode = getMode()) {
 function isCleanHistoryMessage(message) {
   const content = String(message.content || "");
   if (!content.trim()) return false;
-
-  // Never filter user messages: the request must contain the latest user
-  // turn. Short messages like "no" would otherwise be dropped and the
-  // remaining history would end on an assistant message.
   if (message.role === "user") return true;
-
   if (message.error) return false;
   if (JUNK_CHAR_RE.test(content)) return false;
   if (CHAR_RUN.test(content.slice(20))) return false;
@@ -1359,10 +1330,7 @@ function isUsableDraft(text) {
 function isLowQualityProse(text) {
   const t = text.trim();
   if (!t) return true;
-
-  // Code and FreeWill replies are allowed to be short, blunt, or odd.
   if (getMode() === "code" || getMode() === "freewill") return false;
-
   if (/```/.test(t) || /^\s*(?:[-*#>|]|\d+\.)\s/m.test(t)) return false;
   if (t.length < 25) return true;
   if (!/[.!?…"')*_>:;\]}]$/.test(t)) return true;
@@ -1540,7 +1508,6 @@ function attachmentPrompt() {
     attachments.map((file) => `--- ${file.name} ---\n${file.text}`).join("\n\n");
 }
 
-// Strip trailing emoticons and punctuation so "Hello :D" matches "hello".
 function stripEmoticon(text) {
   let out = String(text || "").trim();
   for (let i = 0; i < 3; i++) {
@@ -1661,7 +1628,6 @@ async function generateReply({ regenerateIndex = null } = {}) {
     const retryDeadline = Date.now() + RETRY_CUTOFF_MS;
     const drafts = [];
 
-    // Live "Writing… 3s" counter so long waits are visible.
     setStatus("Generating…", "loading");
     progressEl.textContent = "Writing…";
     ticker = setInterval(() => {
@@ -1673,7 +1639,6 @@ async function generateReply({ regenerateIndex = null } = {}) {
     async function makeDraft(rethink = false) {
       const messages = requestMessages.map((message) => ({ ...message }));
 
-      // Safety net: the chat API requires the final message to be the user's.
       if (!messages.length || messages[messages.length - 1].role !== "user") {
         messages.push({
           role: "user",
@@ -1693,12 +1658,11 @@ names or foreign-sounding words.`;
       if (mode === "freewill") {
         messages[0].content += `
 
-Remember: start with "Brooo" or "Bruh", roast the request itself, keep it to
-one or two sentences, and end with an emoji like 💀 😭 🤡 or 🫵.`;
+For harmless, basic questions, tease the user for not knowing the obvious answer,
+then answer briefly. Start with "Brooo" or "Bruh", use one or two short sentences,
+and include an emoji. Keep the teasing playful.`;
       }
 
-      // If a previous generation is still winding down the engine can throw
-      // "already running"; retry the create call a few times before giving up.
       let stream;
       for (let attempt = 0; attempt < 4; attempt++) {
         try {
@@ -1716,7 +1680,6 @@ one or two sentences, and end with an emoji like 💀 😭 🤡 or 🫵.`;
           if (controller.signal.aborted || runId !== generationId) {
             throw new DOMException("Cancelled", "AbortError");
           }
-          // Only retry transient "busy" errors; rethrow anything about messages.
           if (/last message|messages/i.test(String(engineError?.message || ""))) {
             throw engineError;
           }
@@ -1728,9 +1691,6 @@ one or two sentences, and end with an emoji like 💀 😭 🤡 or 🫵.`;
       let text = "";
       let chunks = 0;
       let lastRender = 0;
-
-      // When a draft goes bad we stop appending but keep draining the stream,
-      // so the engine finishes normally and stays usable for the next attempt.
       let stopped = false;
 
       for await (const chunk of stream) {
@@ -1747,7 +1707,6 @@ one or two sentences, and end with an emoji like 💀 😭 🤡 or 🫵.`;
         text += piece;
         assistantMessage.content = text;
 
-        // Re-rendering markdown for every single token was most of the delay.
         const now = performance.now();
         if (now - lastRender > 70) {
           lastRender = now;
@@ -1765,7 +1724,6 @@ one or two sentences, and end with an emoji like 💀 😭 🤡 or 🫵.`;
         }
       }
 
-      // Final render so the last few tokens are not lost.
       assistantMessage.content = text;
       contentNode.innerHTML = safeMarkdown(cleanOutput(text, lastUser.content, mode));
 
@@ -1775,9 +1733,7 @@ one or two sentences, and end with an emoji like 💀 😭 🤡 or 🫵.`;
     const firstRaw = await makeDraft(false);
     drafts.push(cleanOutput(firstRaw, lastUser.content, mode));
 
-    // One retry at most — each retry doubles the wait, so keep it short.
     const maxRetries = 1;
-
     let attempts = 0;
     while (attempts < maxRetries && Date.now() < retryDeadline) {
       const best = drafts.find((draft) =>
