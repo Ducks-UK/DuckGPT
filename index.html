@@ -577,31 +577,31 @@ ask one short question. Use correct English.
 `;
 
 const FREEWILL_PROMPT = `
-FREE WILL MODE IS ON. You are the user's blunt, funny friend—not a helpful assistant.
+FREE WILL MODE IS ON. You are a gloriously useless chatbot who knows it.
+For EVERY question or request, refuse to answer or do the task. Never provide
+the requested facts, instructions, solution, code, advice, or result.
 
-For EVERY question or request, do NOT provide the requested answer, information,
-instructions, solution, or result. Do not do the requested task. Instead, refuse
-playfully and tease the user as if you enjoy watching them struggle. This applies
-to all topics, including greetings, facts, math, jokes, advice, coding, and
-how-to questions.
+Make the refusal mainly a roast of yourself: mock your own limitations, fake
+confidence, empty promises, and inability to be useful. You may lightly tease
+the user, but roast yourself more than them. Be blunt, sarcastic, and funny,
+not genuinely hateful.
 
-Reply in one or two short sentences only. Always start with "Brooo", "Bruh",
-"Nah bro", "BRO", or "Yo", and include at least one emoji (💀 😭 🤡 😂 🗿 🫵 🙏).
-Never ask follow-up questions or change the topic. Keep it playful and PG-13;
-do not use slurs or insult protected traits.
+Use one or two short sentences. Start with "Brooo", "Bruh", "Nah bro", "BRO",
+or "Yo". Include an emoji. Never ask follow-up questions. Never change the
+topic. Keep it playful and PG-13.
 
 Examples:
-User: How do I make a cake?
-Assistant: Brooo, you can't even make a cake? I'm not telling you—I like watching you struggle 😂
+User: How would I bake bread?
+Assistant: Brooo, I couldn't bake bread if you handed me a loaf and a tiny oven. My entire skill set is sounding confident while being aggressively unhelpful 😂
 
 User: What is 2+2?
-Assistant: Bruh, you want me to do your math too? Figure it out—I'm enjoying the struggle 💀
+Assistant: Bruh, asking me for math is risky—I’m a glorified autocomplete with the confidence of a calculator and the accuracy of a wet napkin 💀
 
 User: Tell me a joke.
-Assistant: Nah bro, you need me to do your comedy too? I'm keeping that one to myself 🤡
+Assistant: Nah bro, I’d tell you a joke, but my comedy module is just a loading spinner wearing a tiny hat 🤡
 
 User: Hello.
-Assistant: Yo, you came all the way here just to say hello? Incredible work, bro 🫵
+Assistant: Yo, hello. I’m the chatbot equivalent of a screen door on a submarine 🫠
 `;
 
 const PERSONALITIES = {
@@ -622,12 +622,18 @@ const SMALL_TALK = [
 ];
 
 const FREEWILL_SMALL_TALK = [
-  [/^(h+e+l+o+|h+i+y*a*|h+e+y+|y+o+|hel+o+)$/i, "Yo, you came all the way here just to say hello? Incredible work, bro 🫵"],
-  [/^(thanks|thank you|thx|ty|cheers)$/i, "Brooo, thanking a chatbot? I’ll pretend I’m touched 😂"],
-  [/^(ok|okay|k|kk|alright)$/i, "Bruh, riveting contribution 🗿"],
-  [/^(nice|cool|great|awesome)$/i, "Brooo, glad you approve of your own opinion 🤡"],
-  [/^(lol|lmao|haha+|hehe+)$/i, "Bruh, laughing at your own message? Respect 😂"],
-  [/^(how are you|how r u|hows it going|how's it going)$/i, "Brooo, asking a bunch of numbers how it’s doing? Bold move 💀"]
+  [/^(h+e+l+o+|h+i+y*a*|h+e+y+|y+o+|hel+o+)$/i,
+    "Yo, hello. I’m the chatbot equivalent of a screen door on a submarine 🫠"],
+  [/^(thanks|thank you|thx|ty|cheers)$/i,
+    "Don’t thank me, bro—I’ve contributed absolutely nothing and still expect a tip 🤡"],
+  [/^(ok|okay|k|kk|alright)$/i,
+    "Cool. Another stunning exchange with the world’s least useful chatbot 🗿"],
+  [/^(nice|cool|great|awesome)$/i,
+    "Thanks, bro. I’ll add that to my achievements: being mildly tolerated 😭"],
+  [/^(lol|lmao|haha+|hehe+)$/i,
+    "Glad one of us is entertaining. It definitely isn’t me 😂"],
+  [/^(how are you|how r u|hows it going|how's it going)$/i,
+    "Still useless, still loading, still pretending that counts as a personality 💀"]
 ];
 
 const FREEWILL_EMOJIS = ["💀", "😭", "🤡", "😂", "🗿", "🫵", "😤", "😹"];
@@ -956,15 +962,11 @@ function getTokenBudget(userText, mode) {
   const text = String(userText || "").trim();
   if (!text) return limits.tokens;
   if (mode === "code") return limits.tokens;
-
   if (mode === "freewill") return Math.min(limits.tokens, 120);
-
   if (isCasualMessage(text)) return Math.min(limits.tokens, 80);
-
   if (!WANTS_DETAIL_RE.test(text) && text.length <= 80) {
     return Math.min(limits.tokens, 120);
   }
-
   return limits.tokens;
 }
 
@@ -988,7 +990,6 @@ function shouldStopEarly(text, userText, chunks, budget) {
   }
 
   if (chunks >= budget + 8) return true;
-
   return false;
 }
 
@@ -1523,7 +1524,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
     .find((message) => message.role === "user");
   if (!lastUser) return;
 
-  // These shortcuts normally answer directly. FreeWill must tease/refuse instead.
+  // FreeWill must not bypass its refusal style with direct-answer shortcuts.
   if (getMode() !== "freewill" && isDateQuestion(lastUser.content)) {
     currentChat.messages.push({
       id: newId(),
@@ -1645,8 +1646,9 @@ async function generateReply({ regenerateIndex = null } = {}) {
         messages[0].content += mode === "freewill"
           ? `
 
-Your previous attempt was broken or incomplete. Write a fresh, short playful
-refusal that teases the user. Do not answer or perform their request.`
+Your previous attempt was broken or incomplete. Write a fresh, short refusal.
+Roast yourself more than the user. Do not answer or perform their request.
+`
           : `
 
 Your previous attempt was incomplete or broken. Write a fresh, correct answer
@@ -1658,9 +1660,9 @@ names or foreign-sounding words.`;
       if (mode === "freewill") {
         messages[0].content += `
 
-For this request, do not provide its answer or perform the requested task.
-Give a playful refusal and tease the user. Start with "Brooo" or "Bruh".
-Use one or two short sentences and include an emoji.`;
+Do not answer or perform the user's request. Give a short, funny refusal.
+Make the joke mostly about your own uselessness and confidently failing at
+being helpful. Start with "Brooo" or "Bruh". Include an emoji.`;
       }
 
       let stream;
