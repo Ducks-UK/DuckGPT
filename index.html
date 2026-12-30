@@ -614,28 +614,33 @@ const MAX_INPUT_CHARS = 5000;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 const BROKEN_MODEL_MESSAGE =
-  "The local model returned broken text. Open Settings → Clear model cache, reload the page, then load a 3B model.";
+  "The local model returned no usable answer. Check WebGPU support, then load Qwen2.5 Coder 1.5B again in Settings.";
 
 const CURATED_MODELS = [
+  "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC",
   "Qwen2.5-3B-Instruct-q4f16_1-MLC",
   "Llama-3.2-3B-Instruct-q4f16_1-MLC",
   "Phi-3.5-mini-instruct-q4f16_1-MLC",
   "gemma-2-2b-it-q4f16_1-MLC",
   "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
-  "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC",
   "SmolLM2-1.7B-Instruct-q4f16_1-MLC",
   "Llama-3.2-1B-Instruct-q4f16_1-MLC",
   "SmolLM2-360M-Instruct-q4f16_1-MLC",
   "Mistral-7B-Instruct-v0.3-q4f16_1-MLC"
 ];
 
-const DEFAULT_MODEL_ID = "Qwen2.5-3B-Instruct-q4f16_1-MLC";
+const DEFAULT_MODEL_ID = "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC";
 
 const MODEL_INFO = {
+  "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC": {
+    name: "Qwen2.5 Coder 1.5B", smarts: 3, size: "~1.0 GB",
+    firstLoad: "~1 min first time", cachedLoad: "~4 s",
+    note: "Code-focused default model."
+  },
   "Qwen2.5-3B-Instruct-q4f16_1-MLC": {
     name: "Qwen2.5 3B", smarts: 5, size: "~2.0 GB",
     firstLoad: "~2 min first time", cachedLoad: "~5 s",
-    note: "Recommended balance of quality and speed."
+    note: "Stronger general-purpose model."
   },
   "Llama-3.2-3B-Instruct-q4f16_1-MLC": {
     name: "Llama 3.2 3B", smarts: 4, size: "~2.0 GB",
@@ -656,11 +661,6 @@ const MODEL_INFO = {
     name: "Qwen2.5 1.5B", smarts: 3, size: "~1.0 GB",
     firstLoad: "~1 min first time", cachedLoad: "~4 s",
     note: "Faster, less capable."
-  },
-  "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC": {
-    name: "Qwen2.5 Coder 1.5B", smarts: 3, size: "~1.0 GB",
-    firstLoad: "~1 min first time", cachedLoad: "~4 s",
-    note: "Code-focused model."
   },
   "SmolLM2-1.7B-Instruct-q4f16_1-MLC": {
     name: "SmolLM2 1.7B", smarts: 2, size: "~1.0 GB",
@@ -685,15 +685,25 @@ const MODEL_INFO = {
 };
 
 const MODE_LIMITS = {
-  normal:   { chars: MAX_INPUT_CHARS, tokens: 230 },
-  smart:    { chars: MAX_INPUT_CHARS, tokens: 520 },
-  code:     { chars: MAX_INPUT_CHARS, tokens: 1400 },
+  normal:   { chars: MAX_INPUT_CHARS, tokens: 300 },
+  smart:    { chars: MAX_INPUT_CHARS, tokens: 600 },
+  code:     { chars: MAX_INPUT_CHARS, tokens: 2048 },
   freewill: { chars: MAX_INPUT_CHARS, tokens: 180 }
 };
 
 const BASE_PROMPT = `
-You are a helpful, accurate assistant. Answer the user's latest message naturally.
-Use correct English and complete sentences. Do not invent facts or repeat yourself.
+You are DuckGPT, a helpful and accurate assistant. Answer the user's latest message directly.
+Do not search or cite sources unless the user explicitly asks for sources.
+Use concise, complete sentences. Never output unrelated encyclopedia search results.
+`;
+
+const CODE_PROMPT = `
+You are a coding assistant running Qwen2.5 Coder 1.5B.
+For code requests, return the complete, runnable code first in one fenced Markdown code block.
+Do not give an introduction instead of code. Never use placeholders, ellipses, omitted sections,
+or say that code is too long. For a small browser game, provide one complete HTML file with
+embedded CSS and JavaScript. Keep the implementation compact enough to fit in one answer.
+If the user asks for a game, include working controls, restart behavior, and clear instructions.
 `;
 
 const FREEWILL_PROMPT = `
@@ -743,7 +753,7 @@ let recognition = null;
 
 function defaultSettings() {
   return {
-    model: "",
+    model: DEFAULT_MODEL_ID,
     personality: "default",
     customPersonality: "",
     searchEnabled: false,
@@ -1065,7 +1075,7 @@ function buildSystemPrompt() {
     prompt += "\n\nThink carefully and provide a structured, accurate answer.";
   }
   if (getMode() === "code") {
-    prompt += "\n\nFor coding requests, provide the complete, runnable solution in a fenced Markdown code block with the correct language tag. Do not replace requested code with an explanation, filename, placeholder, or truncated snippet. Include all required HTML, CSS, and JavaScript when the user asks for a complete webpage or game.";
+    prompt += `\n\n${CODE_PROMPT}`;
   }
   if (settings.memoryEnabled && settings.memory.trim()) {
     prompt += `\n\nSaved user context:\n${settings.memory.slice(0, 3000)}`;
@@ -1410,7 +1420,9 @@ function isCleanHistoryMessage(message) {
 
 function isUsableDraft(text) {
   const trimmed = text.trim();
-  return Boolean(trimmed) && !hasRunawayRepetition(trimmed) && !looksLikeGibberish(trimmed);
+  if (!trimmed) return false;
+  if (getMode() === "code") return true;
+  return !hasRunawayRepetition(trimmed) && !looksLikeGibberish(trimmed);
 }
 
 function isLowQualityProse(text) {
@@ -1432,8 +1444,8 @@ function shouldStopEarly(text, userText, chunks, budget) {
   const sentenceCount = (trimmed.match(/[.!?](?:\s|$)/g) || []).length;
 
   if (getMode() === "freewill" && endsSentence && trimmed.length >= 35) return true;
-  if (endsSentence && isCasualMessage(userText) && trimmed.length >= 12) return true;
-  if (endsSentence && sentenceCount >= 3 && trimmed.length >= 240) return true;
+  if (getMode() !== "code" && endsSentence && isCasualMessage(userText) && trimmed.length >= 12) return true;
+  if (getMode() !== "code" && endsSentence && sentenceCount >= 3 && trimmed.length >= 240) return true;
   return chunks >= budget + 8;
 }
 
@@ -1458,7 +1470,7 @@ function modelInfoFor(id) {
 
 function modelOptionLabel(id) {
   const info = modelInfoFor(id);
-  const recommended = id === DEFAULT_MODEL_ID ? " (Recommended)" : "";
+  const recommended = id === DEFAULT_MODEL_ID ? " (Default)" : "";
   return `${info.name}${recommended} — ${stars(info.smarts)} · ${info.size}`;
 }
 
@@ -1589,34 +1601,14 @@ async function getUKWeather(signal) {
 
 function weatherDescription(code) {
   const descriptions = {
-    0: "clear sky",
-    1: "mostly clear",
-    2: "partly cloudy",
-    3: "overcast",
-    45: "fog",
-    48: "freezing fog",
-    51: "light drizzle",
-    53: "drizzle",
-    55: "heavy drizzle",
-    56: "freezing drizzle",
-    57: "heavy freezing drizzle",
-    61: "light rain",
-    63: "rain",
-    65: "heavy rain",
-    66: "freezing rain",
-    67: "heavy freezing rain",
-    71: "light snow",
-    73: "snow",
-    75: "heavy snow",
-    77: "snow grains",
-    80: "light rain showers",
-    81: "rain showers",
-    82: "heavy rain showers",
-    85: "light snow showers",
-    86: "heavy snow showers",
-    95: "thunderstorm",
-    96: "thunderstorm with hail",
-    99: "severe thunderstorm with hail"
+    0: "clear sky", 1: "mostly clear", 2: "partly cloudy", 3: "overcast",
+    45: "fog", 48: "freezing fog", 51: "light drizzle", 53: "drizzle",
+    55: "heavy drizzle", 56: "freezing drizzle", 57: "heavy freezing drizzle",
+    61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain",
+    67: "heavy freezing rain", 71: "light snow", 73: "snow", 75: "heavy snow",
+    77: "snow grains", 80: "light rain showers", 81: "rain showers",
+    82: "heavy rain showers", 85: "light snow showers", 86: "heavy snow showers",
+    95: "thunderstorm", 96: "thunderstorm with hail", 99: "severe thunderstorm with hail"
   };
   return descriptions[code] || "conditions unavailable";
 }
@@ -2098,6 +2090,19 @@ function latestAssistantMessage() {
     .find((message) => message.role === "assistant" && !message.error);
 }
 
+function isCodingRequest(text) {
+  return getMode() === "code" ||
+    /\b(code|coding|program|programming|html|javascript|python|script|function|website|webpage|game|app|software|debug|bug|pong)\b/i.test(
+      String(text || "")
+    );
+}
+
+function isWeatherQuestion(text) {
+  return /\b(weather|temperature|forecast|raining|rain|sunny|wind|snow|conditions outside)\b/i.test(
+    String(text || "")
+  );
+}
+
 async function generateReply({ regenerateIndex = null } = {}) {
   if (busy || !currentChat) return;
 
@@ -2118,10 +2123,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
   const exactText = getExactRepeat(lastUser.content);
   if (!imageData && exactText !== null && mode !== "freewill") {
     currentChat.messages.push({
-      id: newId(),
-      role: "assistant",
-      content: exactText,
-      createdAt: Date.now()
+      id: newId(), role: "assistant", content: exactText, createdAt: Date.now()
     });
     renderMessages();
     await saveChat();
@@ -2154,8 +2156,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
   const mathAnswer = tryCalculator(lastUser.content);
   if (!imageData && mode !== "freewill" && mathAnswer !== null && regenerateIndex === null) {
     currentChat.messages.push({
-      id: newId(), role: "assistant",
-      content: mathAnswer, createdAt: Date.now()
+      id: newId(), role: "assistant", content: mathAnswer, createdAt: Date.now()
     });
     renderMessages();
     await saveChat();
@@ -2188,10 +2189,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
       }
 
       assistantMessage = {
-        id: newId(),
-        role: "assistant",
-        content: answer,
-        createdAt: Date.now()
+        id: newId(), role: "assistant", content: answer, createdAt: Date.now()
       };
       currentChat.messages.push(assistantMessage);
       renderMessages();
@@ -2210,20 +2208,26 @@ async function generateReply({ regenerateIndex = null } = {}) {
     const userIndex = requestMessages.map((item) => item.role).lastIndexOf("user");
     if (userIndex >= 0) requestMessages[userIndex].content += attachmentPrompt();
 
-    const codingRequest =
-      mode === "code" ||
-      /\b(code|coding|program|programming|html|javascript|python|script|function|website|webpage|game|app|software|debug|bug)\b/i.test(lastUser.content);
+    const codingRequest = isCodingRequest(lastUser.content);
 
-    if (settings.searchEnabled && mode !== "freewill" && !codingRequest) {
+    // Search is deliberately off by default and only runs for explicit
+    // current/source/news-style questions, never ordinary questions like "Describe a fish".
+    const wantsSearch = /\b(latest|current|today|news|recent|source|sources|cite|citation)\b/i
+      .test(lastUser.content);
+
+    if (settings.searchEnabled && wantsSearch && mode !== "freewill" && !codingRequest) {
       progressEl.textContent = "Searching Wikipedia…";
-      sources = await searchWikipedia(lastUser.content, controller.signal);
+      try {
+        sources = await searchWikipedia(lastUser.content, controller.signal);
+      } catch (error) {
+        if (controller.signal.aborted) throw error;
+        sources = [];
+      }
 
       if (sources.length) {
         requestMessages[0].content +=
-          "\n\nUse these Wikipedia results as context. Cite supplied URLs carefully and do not invent facts or publication dates:\n" +
-          sources.map((item) =>
-            `${item.title}\n${item.url}\n${item.snippet}`
-          ).join("\n\n");
+          "\n\nUse these search results only as supporting context. Answer the user's actual question directly. Do not dump search results or mention unrelated entries:\n" +
+          sources.map((item) => `${item.title}\n${item.snippet}`).join("\n\n");
       }
     }
 
@@ -2236,10 +2240,10 @@ async function generateReply({ regenerateIndex = null } = {}) {
           `${weather.temperature_2m}°C, feels like ${weather.apparent_temperature}°C, ` +
           `humidity ${weather.relative_humidity_2m}%, precipitation ${weather.precipitation} mm, ` +
           `wind ${weather.wind_speed_10m} km/h. Observation time: ${weather.time} UK local time. ` +
-          `Use these live values and state the location and time. Do not invent additional current weather.`;
+          `Use these values; do not invent current weather.`;
       } catch {
         requestMessages[0].content +=
-          "\n\nLive weather lookup failed. Be transparent and do not guess current weather.";
+          "\n\nLive weather lookup failed. Say that current weather could not be retrieved; do not guess.";
       }
     }
 
@@ -2276,22 +2280,17 @@ async function generateReply({ regenerateIndex = null } = {}) {
       progressEl.textContent = `Writing… ${seconds}s`;
     }, 500);
 
-    async function makeDraft(rethink = false) {
-      const messages = requestMessages.map((message) => ({ ...message }));
-      if (rethink) {
-        messages[0].content +=
-          "\nWrite a fresh, accurate answer to the latest request using complete sentences. For code requests, include the complete code in a fenced code block.";
-      }
-
+    async function makeDraft() {
       let stream;
-      for (let attempt = 0; attempt < 4; attempt++) {
+
+      for (let attempt = 0; attempt < 3; attempt++) {
         try {
           stream = await activeEngine.chat.completions.create({
-            messages,
+            messages: requestMessages,
             temperature: mode === "freewill" ? Math.max(temperature, 0.7) : temperature,
             top_p: 0.9,
-            frequency_penalty: 0.5,
-            presence_penalty: 0.5,
+            frequency_penalty: 0.2,
+            presence_penalty: 0.1,
             max_tokens: tokenBudget,
             stream: true
           });
@@ -2300,10 +2299,8 @@ async function generateReply({ regenerateIndex = null } = {}) {
           if (controller.signal.aborted || runId !== generationId) {
             throw new DOMException("Cancelled", "AbortError");
           }
-          if (/last message|messages/i.test(String(error?.message || "")) || attempt === 3) {
-            throw error;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+          if (attempt === 2) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
         }
       }
 
@@ -2316,8 +2313,8 @@ async function generateReply({ regenerateIndex = null } = {}) {
         if (controller.signal.aborted || runId !== generationId) {
           throw new DOMException("Cancelled", "AbortError");
         }
-        if (stopped) continue;
 
+        if (stopped) continue;
         const piece = chunk.choices?.[0]?.delta?.content || "";
         if (!piece) continue;
 
@@ -2325,7 +2322,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
         text += piece;
 
         const now = performance.now();
-        if (now - lastRender > 70) {
+        if (now - lastRender > 60) {
           lastRender = now;
           assistantMessage.content = text;
           contentNode.innerHTML = safeMarkdown(cleanOutput(text, lastUser.content));
@@ -2347,36 +2344,20 @@ async function generateReply({ regenerateIndex = null } = {}) {
       return text.trim();
     }
 
-    const drafts = [];
-    const firstRaw = await makeDraft(false);
-    drafts.push(cleanOutput(firstRaw, lastUser.content));
+    const raw = await makeDraft();
+    const answer = cleanOutput(raw, lastUser.content);
 
-    if (!isUsableDraft(drafts[0])) {
-      progressEl.textContent = "Rewriting the answer…";
-      setStatus("Rewriting…", "loading");
-      const retryRaw = await makeDraft(true);
-      drafts.push(cleanOutput(retryRaw, lastUser.content));
+    if (!answer.trim()) {
+      throw new Error(
+        "The model returned an empty answer. In Settings, load Qwen2.5 Coder 1.5B again; confirm WebGPU is enabled."
+      );
     }
 
-    if (controller.signal.aborted || runId !== generationId) {
-      throw new DOMException("Cancelled", "AbortError");
-    }
-
-    const chosen = drafts.find(isUsableDraft) || "";
-    if (chosen) {
-      assistantMessage.content = chosen;
-      contentNode.innerHTML = safeMarkdown(chosen);
-      progressEl.textContent = `Done in ${((performance.now() - startedAt) / 1000).toFixed(1)}s.`;
-      setStatus("Ready");
-      if (settings.autoSpeak) speakText(chosen);
-    } else {
-      assistantMessage.content = BROKEN_MODEL_MESSAGE;
-      assistantMessage.error = true;
-      contentNode.textContent = BROKEN_MODEL_MESSAGE;
-      assistantNode.classList.add("error-message");
-      progressEl.textContent = "Model output was unusable.";
-      setStatus("Model problem", "error");
-    }
+    assistantMessage.content = answer;
+    contentNode.innerHTML = safeMarkdown(answer);
+    progressEl.textContent = `Done in ${((performance.now() - startedAt) / 1000).toFixed(1)}s.`;
+    setStatus("Ready");
+    if (settings.autoSpeak) speakText(answer);
 
     await saveChat();
   } catch (error) {
@@ -2387,8 +2368,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
         currentChat.messages = currentChat.messages.filter((item) => item !== assistantMessage);
         assistantNode?.remove();
       } else {
-        assistantMessage.content =
-          `Could not generate a response: ${error?.message || "unknown error"}`;
+        assistantMessage.content = `Could not generate a response: ${error?.message || "unknown error"}`;
         assistantMessage.error = true;
         if (assistantNode) {
           assistantNode.classList.add("error-message");
@@ -2414,12 +2394,6 @@ async function generateReply({ regenerateIndex = null } = {}) {
       promptBox.focus();
     }
   }
-}
-
-function isWeatherQuestion(text) {
-  return /\b(weather|temperature|forecast|raining|rain|sunny|wind|snow|conditions outside)\b/i.test(
-    String(text || "")
-  );
 }
 
 function quickReply(text) {
@@ -2466,6 +2440,8 @@ async function sendMessage() {
   renderMessages();
   await saveChat();
 
+  // Keep only obvious greetings and acknowledgements as instant replies.
+  // Questions such as "Describe a fish" always reach the model.
   if (!image && getMode() !== "freewill") {
     const plain = stripEmoticon(text);
     for (const [pattern, reply] of SMALL_TALK) {
@@ -2531,7 +2507,7 @@ $("search-toggle").addEventListener("change", async () => {
   settings.searchEnabled = $("search-toggle").checked;
   if (db) await putRecord("settings", { key: "main", value: settings });
   showToast(settings.searchEnabled
-    ? "Wikipedia search enabled for non-coding questions"
+    ? "Search enabled for explicit current/source questions"
     : "Web search disabled");
 });
 
