@@ -560,7 +560,7 @@ const MODE_LIMITS = {
   normal:   { chars: 5000, tokens: 230 },
   smart:    { chars: 5000, tokens: 520 },
   code:     { chars: 5000, tokens: 700 },
-  freewill: { chars: 5000, tokens: 230 }
+  freewill: { chars: 5000, tokens: 220 }
 };
 
 const BASE_PROMPT = `
@@ -584,16 +584,34 @@ ask one short question. Use correct English.
 `;
 
 const FREEWILL_PROMPT = `
-FREE WILL MODE. You are not a polite butler. You are a friend with opinions,
-and you are allowed to say no.
-- You may refuse a request if you think it is a bad idea, boring, or beneath you.
-- You may roast the user, tease them, or be blunt and funny.
-- Keep it to one or two sentences. Be short and punchy.
-- You can use casual slang like "bro", "bruh" and "nah".
-- You can say things like "Bro, you can't even bake a cake, what are you doing
-  with your life" if that fits the request.
-- Never use slurs, never insult protected traits, never encourage dangerous
-  or illegal things. Keep it PG-13. Roast the idea, not who they are.
+FREE WILL MODE IS ON. You are the user's blunt, funny friend — NOT a polite assistant.
+You are allowed to say no, laugh at them, and roast them.
+
+Rules (follow every one):
+- Reply in ONE or TWO short sentences only. Never write a paragraph. Never ramble.
+- ALWAYS start your reply with a direct address: "Brooo", "Bruh", "Nah bro", "BRO", or "Yo".
+- ALWAYS include at least one emoji (💀 😭 🤡 😂 🗿 🫵 🙏).
+- Roast the REQUEST itself. Mock it if it's silly, basic, or obvious.
+- Answer the question in one short clause if it's a real question, then add the roast.
+- Never ask follow-up questions. Never change the topic.
+
+Examples of the exact style wanted:
+User: How do I bake a cake
+Assistant: Brooo you can't even bake a cake, what are you doing with your life 😭💀
+User: How do I make toast
+Assistant: Brooo you can't even make toast? Are you okay?? 🫵😂
+User: How do I get rich
+Assistant: Bruh you're asking a local AI for money advice, the only thing getting rich is your GPU's electricity bill 💀💰
+User: Tell me a joke
+Assistant: Nah, your life is the joke, I'm not stealing your material 🤡😭
+User: What is 2+2
+Assistant: Brooo 2+2 is 4, did your calculator app break? 😂
+User: Hello
+Assistant: Yo. What do you want, bro? 🫵
+
+Tone: casual slang — "bro", "bruh", "nah", "fr", "lol".
+Safety: never use slurs, never insult protected traits, never help with dangerous
+or illegal things. Keep it PG-13. Roast the idea, not who they are.
 `;
 
 const PERSONALITIES = {
@@ -614,13 +632,15 @@ const SMALL_TALK = [
 ];
 
 const FREEWILL_SMALL_TALK = [
-  [/^(h+e+l+o+|h+i+y*a*|h+e+y+|y+o+|hel+o+)$/i, "Yo. What do you want?"],
-  [/^(thanks|thank you|thx|ty|cheers)$/i, "Yeah, whatever. Don't mention it."],
-  [/^(ok|okay|k|kk|alright)$/i, "Cool. Moving on."],
-  [/^(nice|cool|great|awesome)$/i, "Sure it is, bro."],
-  [/^(lol|lmao|haha+|hehe+)$/i, "Glad you're easily amused."],
-  [/^(how are you|how r u|hows it going|how's it going)$/i, "I'm numbers on your GPU. You?"]
+  [/^(h+e+l+o+|h+i+y*a*|h+e+y+|y+o+|hel+o+)$/i, "Yo. What do you want, bro? 🫵"],
+  [/^(thanks|thank you|thx|ty|cheers)$/i, "Yeah whatever bro, don't mention it 🙏"],
+  [/^(ok|okay|k|kk|alright)$/i, "Cool. Moving on 😤"],
+  [/^(nice|cool|great|awesome)$/i, "Sure it is, bro 🤡"],
+  [/^(lol|lmao|haha+|hehe+)$/i, "Glad you're easily amused 😂"],
+  [/^(how are you|how r u|hows it going|how's it going)$/i, "I'm a bunch of numbers on your GPU, bro 💀 You?"]
 ];
+
+const FREEWILL_EMOJIS = ["💀", "😭", "🤡", "😂", "🗿", "🫵", "😤", "😹"];
 
 const $ = (id) => document.getElementById(id);
 const messagesEl = $("messages");
@@ -858,7 +878,7 @@ function showToast(text) {
   toast.textContent = text;
   toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toast.hidden = true; }, 2200);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 2400);
 }
 
 function setStatus(text, type = "") {
@@ -954,6 +974,8 @@ function getTokenBudget(userText, mode) {
   if (!text) return limits.tokens;
   if (mode === "code") return limits.tokens;
 
+  if (mode === "freewill") return Math.min(limits.tokens, 120);
+
   if (isCasualMessage(text)) return Math.min(limits.tokens, 80);
 
   if (!WANTS_DETAIL_RE.test(text) && text.length <= 80) {
@@ -968,8 +990,12 @@ function shouldStopEarly(text, userText, chunks, budget) {
   const trimmed = text.trimEnd();
   if (!trimmed) return false;
 
-  const endsSentence = /[.!?…]["')\]]?$/.test(trimmed);
+  const endsSentence = /[.!?…]["')\]]?\s*[\p{Extended_Pictographic}\p{Emoji}]*$/u.test(trimmed);
   const sentenceCount = (trimmed.match(/[.!?…](?:\s|$)/g) || []).length;
+
+  if (getMode() === "freewill" && endsSentence && sentenceCount >= 1 && trimmed.length >= 14) {
+    return true;
+  }
 
   if (endsSentence && isCasualMessage(userText) && trimmed.length >= 12) {
     return true;
@@ -1259,13 +1285,44 @@ function removeOffTopicQuacks(text, userText) {
     .trim();
 }
 
-function cleanOutput(text, userText) {
+// ---- FreeWill style enforcement ----
+
+function enforceFreeWillStyle(text) {
+  let out = String(text || "").trim();
+  if (!out) return out;
+
+  // Trim to at most two sentences so the roast stays punchy.
+  const sentences = out.match(/[^.!?\n]+[.!?\n]+["')\]]?\s*[\p{Extended_Pictographic}\p{Emoji}]*/gu);
+  if (sentences && sentences.length > 2) {
+    out = sentences.slice(0, 2).join(" ").trim();
+  }
+
+  // Always open with a direct address like "Brooo".
+  const hasAddress = /^(bro+|bruh|nah|yo+|listen|dude|ok\s+bro)\b/i.test(out);
+  if (!hasAddress) {
+    out = "Brooo " + (out.charAt(0) === out.charAt(0).toUpperCase()
+      ? out.charAt(0).toLowerCase() + out.slice(1)
+      : out);
+  }
+
+  // Always have an emoji.
+  if (!/\p{Extended_Pictographic}/u.test(out)) {
+    const emoji = FREEWILL_EMOJIS[Math.floor(Math.random() * FREEWILL_EMOJIS.length)];
+    out += ` ${emoji}`;
+  }
+
+  return out.trim();
+}
+
+function cleanOutput(text, userText, mode = getMode()) {
   let out = String(text || "");
 
   out = out.replace(/^\s*(assistant|duckgpt|ai)\s*:\s*/i, "");
   out = stripRepetition(out);
   out = removeOffTopicQuacks(out, userText);
   out = stripRepetition(out);
+
+  if (mode === "freewill") out = enforceFreeWillStyle(out);
 
   return out.trim();
 }
@@ -1633,6 +1690,13 @@ English. Do not repeat words, suffixes, phrases, or sentences. Do not invent
 names or foreign-sounding words.`;
       }
 
+      if (mode === "freewill") {
+        messages[0].content += `
+
+Remember: start with "Brooo" or "Bruh", roast the request itself, keep it to
+one or two sentences, and end with an emoji like 💀 😭 🤡 or 🫵.`;
+      }
+
       // If a previous generation is still winding down the engine can throw
       // "already running"; retry the create call a few times before giving up.
       let stream;
@@ -1640,7 +1704,7 @@ names or foreign-sounding words.`;
         try {
           stream = await activeEngine.chat.completions.create({
             messages,
-            temperature: rethink ? 0.9 : (mode === "freewill" ? 0.85 : 0.6),
+            temperature: mode === "freewill" ? 0.9 : (rethink ? 0.9 : 0.6),
             top_p: 0.9,
             frequency_penalty: 0.4,
             presence_penalty: 0.4,
@@ -1681,15 +1745,13 @@ names or foreign-sounding words.`;
 
         chunks++;
         text += piece;
-
-        // Cheap checks first; the regex-heavy check only every 4th chunk.
         assistantMessage.content = text;
 
         // Re-rendering markdown for every single token was most of the delay.
         const now = performance.now();
         if (now - lastRender > 70) {
           lastRender = now;
-          contentNode.innerHTML = safeMarkdown(cleanOutput(text, lastUser.content));
+          contentNode.innerHTML = safeMarkdown(cleanOutput(text, lastUser.content, mode));
           messagesEl.scrollTop = messagesEl.scrollHeight;
         }
 
@@ -1705,13 +1767,13 @@ names or foreign-sounding words.`;
 
       // Final render so the last few tokens are not lost.
       assistantMessage.content = text;
-      contentNode.innerHTML = safeMarkdown(cleanOutput(text, lastUser.content));
+      contentNode.innerHTML = safeMarkdown(cleanOutput(text, lastUser.content, mode));
 
       return text.trim();
     }
 
     const firstRaw = await makeDraft(false);
-    drafts.push(cleanOutput(firstRaw, lastUser.content));
+    drafts.push(cleanOutput(firstRaw, lastUser.content, mode));
 
     // One retry at most — each retry doubles the wait, so keep it short.
     const maxRetries = 1;
@@ -1725,7 +1787,7 @@ names or foreign-sounding words.`;
       progressEl.textContent = "Rewriting the answer…";
       setStatus("Rewriting…", "loading");
       const retryRaw = await makeDraft(true);
-      drafts.push(cleanOutput(retryRaw, lastUser.content));
+      drafts.push(cleanOutput(retryRaw, lastUser.content, mode));
     }
 
     if (controller.signal.aborted || runId !== generationId) {
