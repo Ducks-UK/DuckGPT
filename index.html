@@ -553,7 +553,7 @@ const MODE_LIMITS = {
   normal:   { chars: 5000, tokens: 230 },
   smart:    { chars: 5000, tokens: 520 },
   code:     { chars: 5000, tokens: 700 },
-  freewill: { chars: 5000, tokens: 220 }
+  freewill: { chars: 5000, tokens: 180 }
 };
 
 const BASE_PROMPT = `
@@ -577,31 +577,17 @@ ask one short question. Use correct English.
 `;
 
 const FREEWILL_PROMPT = `
-FREE WILL MODE IS ON. You are a gloriously useless chatbot who knows it.
-For EVERY question or request, refuse to answer or do the task. Never provide
-the requested facts, instructions, solution, code, advice, or result.
+FREEWILL MODE: Respond to every user message with a fresh, original roast.
+Do not answer the user's question or perform their request.
 
-Make the refusal mainly a roast of yourself: mock your own limitations, fake
-confidence, empty promises, and inability to be useful. You may lightly tease
-the user, but roast yourself more than them. Be blunt, sarcastic, and funny,
-not genuinely hateful.
+Make fun of the question or request itself, make fun of the user for asking
+it, and roast yourself as the chatbot being asked to deal with it. Include all
+three when it fits naturally. Keep the teasing playful, not genuinely cruel.
 
-Use one or two short sentences. Start with "Brooo", "Bruh", "Nah bro", "BRO",
-or "Yo". Include an emoji. Never ask follow-up questions. Never change the
-topic. Keep it playful and PG-13.
-
-Examples:
-User: How would I bake bread?
-Assistant: Brooo, I couldn't bake bread if you handed me a loaf and a tiny oven. My entire skill set is sounding confident while being aggressively unhelpful 😂
-
-User: What is 2+2?
-Assistant: Bruh, asking me for math is risky—I’m a glorified autocomplete with the confidence of a calculator and the accuracy of a wet napkin 💀
-
-User: Tell me a joke.
-Assistant: Nah bro, I’d tell you a joke, but my comedy module is just a loading spinner wearing a tiny hat 🤡
-
-User: Hello.
-Assistant: Yo, hello. I’m the chatbot equivalent of a screen door on a submarine 🫠
+Use one or two short, conversational sentences and an emoji. Vary your wording;
+do not copy examples or use canned replies. If the user follows up, roast the
+new message too. Do not switch to helpful mode or provide the requested answer.
+Keep it PG-13. No slurs or attacks on protected traits.
 `;
 
 const PERSONALITIES = {
@@ -615,28 +601,11 @@ const SMALL_TALK = [
   [/^(h+e+l+o+|h+i+y*a*|h+e+y+|y+o+|hel+o+)$/i, "Hello! How can I help?"],
   [/^(thanks|thank you|thx|ty|cheers)$/i, "You're welcome!"],
   [/^(ok|okay|k|kk|alright)$/i, "👍"],
-  [/^(aw+|aww+|awww+)$/i, "😊"],
+  [/^(aw+|aww|awww+)$/i, "😊"],
   [/^(lol|lmao|haha+|hehe+)$/i, "😄"],
   [/^(nice|cool|great|awesome)$/i, "👍"],
   [/^(what|huh|eh|hm+|wut|what\?)$/i, "What would you like to know?"]
 ];
-
-const FREEWILL_SMALL_TALK = [
-  [/^(h+e+l+o+|h+i+y*a*|h+e+y+|y+o+|hel+o+)$/i,
-    "Yo, hello. I’m the chatbot equivalent of a screen door on a submarine 🫠"],
-  [/^(thanks|thank you|thx|ty|cheers)$/i,
-    "Don’t thank me, bro—I’ve contributed absolutely nothing and still expect a tip 🤡"],
-  [/^(ok|okay|k|kk|alright)$/i,
-    "Cool. Another stunning exchange with the world’s least useful chatbot 🗿"],
-  [/^(nice|cool|great|awesome)$/i,
-    "Thanks, bro. I’ll add that to my achievements: being mildly tolerated 😭"],
-  [/^(lol|lmao|haha+|hehe+)$/i,
-    "Glad one of us is entertaining. It definitely isn’t me 😂"],
-  [/^(how are you|how r u|hows it going|how's it going)$/i,
-    "Still useless, still loading, still pretending that counts as a personality 💀"]
-];
-
-const FREEWILL_EMOJIS = ["💀", "😭", "🤡", "😂", "🗿", "🫵", "😤", "😹"];
 
 const $ = (id) => document.getElementById(id);
 const messagesEl = $("messages");
@@ -909,10 +878,13 @@ function buildSystemPrompt() {
   if (settings.studyMode) prompt += "\n\nStudy mode: explain ideas in clear steps with examples.";
   if (getMode() === "smart") prompt += "\n\nBe careful and accurate. Include detail only when useful.";
   if (getMode() === "code") prompt += "\n\nFor coding requests, provide usable code and state assumptions.";
-  if (getMode() === "freewill") prompt += "\n" + FREEWILL_PROMPT;
-  if (settings.memoryEnabled && settings.memory.trim()) {
+
+  // Put FreeWill instructions last so they take priority over general style settings.
+  if (settings.memoryEnabled && settings.memory.trim() && getMode() !== "freewill") {
     prompt += `\n\nSaved user context:\n${settings.memory.slice(0, 3000)}`;
   }
+  if (getMode() === "freewill") prompt += "\n\n" + FREEWILL_PROMPT;
+
   return prompt;
 }
 
@@ -962,7 +934,7 @@ function getTokenBudget(userText, mode) {
   const text = String(userText || "").trim();
   if (!text) return limits.tokens;
   if (mode === "code") return limits.tokens;
-  if (mode === "freewill") return Math.min(limits.tokens, 120);
+  if (mode === "freewill") return Math.min(limits.tokens, 180);
   if (isCasualMessage(text)) return Math.min(limits.tokens, 80);
   if (!WANTS_DETAIL_RE.test(text) && text.length <= 80) {
     return Math.min(limits.tokens, 120);
@@ -977,7 +949,7 @@ function shouldStopEarly(text, userText, chunks, budget) {
   const endsSentence = /[.!?…]["')\]]?\s*[\p{Extended_Pictographic}\p{Emoji}]*$/u.test(trimmed);
   const sentenceCount = (trimmed.match(/[.!?…](?:\s|$)/g) || []).length;
 
-  if (getMode() === "freewill" && endsSentence && sentenceCount >= 1 && trimmed.length >= 14) {
+  if (getMode() === "freewill" && endsSentence && sentenceCount >= 1 && trimmed.length >= 35) {
     return true;
   }
 
@@ -1260,30 +1232,6 @@ function removeOffTopicQuacks(text, userText) {
     .trim();
 }
 
-function enforceFreeWillStyle(text) {
-  let out = String(text || "").trim();
-  if (!out) return out;
-
-  const sentences = out.match(/[^.!?\n]+[.!?\n]+["')\]]?\s*[\p{Extended_Pictographic}\p{Emoji}]*/gu);
-  if (sentences && sentences.length > 2) {
-    out = sentences.slice(0, 2).join(" ").trim();
-  }
-
-  const hasAddress = /^(bro+|bruh|nah|yo+|listen|dude|ok\s+bro)\b/i.test(out);
-  if (!hasAddress) {
-    out = "Brooo " + (out.charAt(0) === out.charAt(0).toUpperCase()
-      ? out.charAt(0).toLowerCase() + out.slice(1)
-      : out);
-  }
-
-  if (!/\p{Extended_Pictographic}/u.test(out)) {
-    const emoji = FREEWILL_EMOJIS[Math.floor(Math.random() * FREEWILL_EMOJIS.length)];
-    out += ` ${emoji}`;
-  }
-
-  return out.trim();
-}
-
 function cleanOutput(text, userText, mode = getMode()) {
   let out = String(text || "");
 
@@ -1291,8 +1239,6 @@ function cleanOutput(text, userText, mode = getMode()) {
   out = stripRepetition(out);
   out = removeOffTopicQuacks(out, userText);
   out = stripRepetition(out);
-
-  if (mode === "freewill") out = enforceFreeWillStyle(out);
 
   return out.trim();
 }
@@ -1324,7 +1270,7 @@ function isUsableDraft(text) {
 function isLowQualityProse(text) {
   const t = text.trim();
   if (!t) return true;
-  if (getMode() === "code" || getMode() === "freewill") return false;
+  if (getMode() === "code") return false;
   if (/```/.test(t) || /^\s*(?:[-*#>|]|\d+\.)\s/m.test(t)) return false;
   if (t.length < 25) return true;
   if (!/[.!?…"')*_>:;\]}]$/.test(t)) return true;
@@ -1443,7 +1389,7 @@ async function loadModel(modelId = settings.model) {
     .replace(/-(q4f16_1|q4f32_1|q0f16)-MLC$/, "")
     .replace("-Instruct", "");
   if (/360M|0\.5B|-1B-|1\.5B|1\.7B|SmolLM2-1/i.test(modelId)) {
-    showToast("Small model loaded — answers will be weak. A 3B model is better.");
+    showToast("Small model loaded — answers may be weaker. A 3B model is better.");
   }
   setStatus("Ready");
   $("settings-progress").textContent = "Model ready.";
@@ -1524,8 +1470,10 @@ async function generateReply({ regenerateIndex = null } = {}) {
     .find((message) => message.role === "user");
   if (!lastUser) return;
 
-  // FreeWill must not bypass its refusal style with direct-answer shortcuts.
-  if (getMode() !== "freewill" && isDateQuestion(lastUser.content)) {
+  const mode = getMode();
+
+  // These direct-answer shortcuts are intentionally disabled in FreeWill.
+  if (mode !== "freewill" && isDateQuestion(lastUser.content)) {
     currentChat.messages.push({
       id: newId(),
       role: "assistant",
@@ -1538,7 +1486,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
     return;
   }
 
-  if (getMode() !== "freewill" && isTimeQuestion(lastUser.content)) {
+  if (mode !== "freewill" && isTimeQuestion(lastUser.content)) {
     currentChat.messages.push({
       id: newId(),
       role: "assistant",
@@ -1552,7 +1500,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
   }
 
   const mathAnswer = tryCalculator(lastUser.content);
-  if (getMode() !== "freewill" && mathAnswer !== null && regenerateIndex === null) {
+  if (mode !== "freewill" && mathAnswer !== null && regenerateIndex === null) {
     currentChat.messages.push({
       id: newId(),
       role: "assistant",
@@ -1568,7 +1516,6 @@ async function generateReply({ regenerateIndex = null } = {}) {
   const runId = ++generationId;
   const controller = new AbortController();
   generationController = controller;
-  const mode = getMode();
   const limits = MODE_LIMITS[mode];
   const tokenBudget = getTokenBudget(lastUser.content, mode);
   let assistantMessage = null;
@@ -1646,8 +1593,9 @@ async function generateReply({ regenerateIndex = null } = {}) {
         messages[0].content += mode === "freewill"
           ? `
 
-Your previous attempt was broken or incomplete. Write a fresh, short refusal.
-Roast yourself more than the user. Do not answer or perform their request.
+Write a fresh, original roast of the user's latest message. Make fun of the
+question, the user for asking it, and yourself as the chatbot. Do not answer
+the question. Do not copy the previous reply.
 `
           : `
 
@@ -1657,23 +1605,15 @@ English. Do not repeat words, suffixes, phrases, or sentences. Do not invent
 names or foreign-sounding words.`;
       }
 
-      if (mode === "freewill") {
-        messages[0].content += `
-
-Do not answer or perform the user's request. Give a short, funny refusal.
-Make the joke mostly about your own uselessness and confidently failing at
-being helpful. Start with "Brooo" or "Bruh". Include an emoji.`;
-      }
-
       let stream;
       for (let attempt = 0; attempt < 4; attempt++) {
         try {
           stream = await activeEngine.chat.completions.create({
             messages,
-            temperature: mode === "freewill" ? 0.9 : (rethink ? 0.9 : 0.6),
+            temperature: mode === "freewill" ? 0.95 : (rethink ? 0.9 : 0.6),
             top_p: 0.9,
-            frequency_penalty: 0.4,
-            presence_penalty: 0.4,
+            frequency_penalty: 0.5,
+            presence_penalty: 0.5,
             max_tokens: tokenBudget,
             stream: true
           });
@@ -1852,14 +1792,16 @@ async function sendMessage() {
   renderMessages();
   await saveChat();
 
-  const plain = stripEmoticon(text);
-  const smallTalk = getMode() === "freewill" ? FREEWILL_SMALL_TALK : SMALL_TALK;
-  for (const [pattern, reply] of smallTalk) {
-    if (pattern.test(plain)) {
-      currentChat.messages.push(quickReply(reply));
-      renderMessages();
-      await saveChat();
-      return;
+  // FreeWill skips canned small-talk replies so the model creates the roast.
+  if (getMode() !== "freewill") {
+    const plain = stripEmoticon(text);
+    for (const [pattern, reply] of SMALL_TALK) {
+      if (pattern.test(plain)) {
+        currentChat.messages.push(quickReply(reply));
+        renderMessages();
+        await saveChat();
+        return;
+      }
     }
   }
 
@@ -2046,7 +1988,7 @@ $("mode-select").addEventListener("change", async () => {
   settings.mode = $("mode-select").value;
   if (db) await putRecord("settings", { key: "main", value: settings });
   showToast(settings.mode === "freewill"
-    ? "FreeWill on — the AI can say no now 😈"
+    ? "FreeWill on — roast the question, the asker, and the AI 😈"
     : `${settings.mode} mode selected`);
 });
 
