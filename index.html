@@ -465,7 +465,6 @@ const DB_VERSION = 1;
 const MAX_HISTORY_MESSAGES = 6;
 const MAX_FILE_CHARS = 20000;
 const MAX_INPUT_CHARS = 5000;
-const RETRY_CUTOFF_MS = 12000;
 
 const BROKEN_MODEL_MESSAGE =
   "The local model is returning broken text. Open Settings → Clear model cache, " +
@@ -488,62 +487,52 @@ const DEFAULT_MODEL_ID = "Qwen2.5-3B-Instruct-q4f16_1-MLC";
 
 const MODEL_INFO = {
   "Qwen2.5-3B-Instruct-q4f16_1-MLC": {
-    name: "Qwen2.5 3B",
-    smarts: 5, size: "~2.0 GB",
+    name: "Qwen2.5 3B", smarts: 5, size: "~2.0 GB",
     firstLoad: "~2 min first time", cachedLoad: "~5 s",
     note: "Recommended — the best balance of smart and fast."
   },
   "Llama-3.2-3B-Instruct-q4f16_1-MLC": {
-    name: "Llama 3.2 3B",
-    smarts: 4, size: "~2.0 GB",
+    name: "Llama 3.2 3B", smarts: 4, size: "~2.0 GB",
     firstLoad: "~2 min first time", cachedLoad: "~5 s",
     note: "Good all-rounder, a little weaker than Qwen 3B."
   },
   "Phi-3.5-mini-instruct-q4f16_1-MLC": {
-    name: "Phi 3.5 mini",
-    smarts: 4, size: "~2.2 GB",
+    name: "Phi 3.5 mini", smarts: 4, size: "~2.2 GB",
     firstLoad: "~2-3 min first time", cachedLoad: "~6 s",
     note: "Prefers short answers and sometimes stops mid-sentence."
   },
   "gemma-2-2b-it-q4f16_1-MLC": {
-    name: "Gemma 2 2B",
-    smarts: 3, size: "~1.4 GB",
+    name: "Gemma 2 2B", smarts: 3, size: "~1.4 GB",
     firstLoad: "~1.5 min first time", cachedLoad: "~4 s",
     note: "Light and quick, simpler answers than the 3B models."
   },
   "Qwen2.5-1.5B-Instruct-q4f16_1-MLC": {
-    name: "Qwen2.5 1.5B",
-    smarts: 3, size: "~1.0 GB",
+    name: "Qwen2.5 1.5B", smarts: 3, size: "~1.0 GB",
     firstLoad: "~1 min first time", cachedLoad: "~4 s",
     note: "Fast starter, noticeably less capable."
   },
   "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC": {
-    name: "Qwen2.5 Coder 1.5B",
-    smarts: 3, size: "~1.0 GB",
+    name: "Qwen2.5 Coder 1.5B", smarts: 3, size: "~1.0 GB",
     firstLoad: "~1 min first time", cachedLoad: "~4 s",
     note: "Tuned for code, weaker at general chat."
   },
   "SmolLM2-1.7B-Instruct-q4f16_1-MLC": {
-    name: "SmolLM2 1.7B",
-    smarts: 2, size: "~1.0 GB",
+    name: "SmolLM2 1.7B", smarts: 2, size: "~1.0 GB",
     firstLoad: "~1 min first time", cachedLoad: "~4 s",
     note: "Small and quick, but basic answers."
   },
   "Llama-3.2-1B-Instruct-q4f16_1-MLC": {
-    name: "Llama 3.2 1B",
-    smarts: 2, size: "~0.7 GB",
+    name: "Llama 3.2 1B", smarts: 2, size: "~0.7 GB",
     firstLoad: "~1 min first time", cachedLoad: "~3 s",
     note: "Weak — loops and repeats. Not recommended for chat."
   },
   "SmolLM2-360M-Instruct-q4f16_1-MLC": {
-    name: "SmolLM2 360M",
-    smarts: 1, size: "~0.3 GB",
+    name: "SmolLM2 360M", smarts: 1, size: "~0.3 GB",
     firstLoad: "~30 s first time", cachedLoad: "~2 s",
     note: "Smallest and fastest, but echoes and garbles words."
   },
   "Mistral-7B-Instruct-v0.3-q4f16_1-MLC": {
-    name: "Mistral 7B",
-    smarts: 5, size: "~4.5 GB",
+    name: "Mistral 7B", smarts: 5, size: "~4.5 GB",
     firstLoad: "~5-8 min first time", cachedLoad: "~12 s",
     note: "Smartest, but heavy — slow unless you have a strong GPU."
   }
@@ -557,37 +546,20 @@ const MODE_LIMITS = {
 };
 
 const BASE_PROMPT = `
-You are a helpful, accurate assistant. You are not a character.
-Reply only to the user's latest message. Answer what was asked, briefly and
-naturally. If the user sends a short or casual message, reply with one short
-sentence that fits the conversation.
-Do not write a story unless the user asks for a story.
-Write complete sentences that end with punctuation. Never cut a sentence
-short or leave words out. Answer in one or two sentences unless the user asks
-for more.
-Do not make puns, jokes, or sound effects unless the user asks for them.
-Do not add details the user did not mention. No invented varieties, brands,
-names, or numbers. If asked to describe something, describe the general thing
-in plain terms.
-Never repeat sentences, words, or phrases. Never repeat the user's message back.
-Never invent a name for the user.
-Do not state the time or date; if asked, the app answers for you.
-If you do not understand the message, say you are not sure what they mean and
-ask one short question. Use correct English.
+You are a helpful, accurate assistant. Answer the user's latest message
+briefly and naturally. Use correct English and complete sentences.
+Do not invent facts, names, brands, or numbers. Do not repeat yourself.
 `;
 
 const FREEWILL_PROMPT = `
-FREEWILL MODE: Respond to every user message with a fresh, original roast.
-Do not answer the user's question or perform their request.
+You are in FreeWill mode. Your only task is to roast the user's latest message.
+Do not answer the question or provide instructions, facts, recipes, advice,
+code, or solutions.
 
-Make fun of the question or request itself, make fun of the user for asking
-it, and roast yourself as the chatbot being asked to deal with it. Include all
-three when it fits naturally. Keep the teasing playful, not genuinely cruel.
-
-Use one or two short, conversational sentences and an emoji. Vary your wording;
-do not copy examples or use canned replies. If the user follows up, roast the
-new message too. Do not switch to helpful mode or provide the requested answer.
-Keep it PG-13. No slurs or attacks on protected traits.
+Make fun of what they asked, tease them for asking it, and make fun of yourself
+as a chatbot. Keep the teasing playful, not cruel. Write one or two short,
+fresh sentences with an emoji. Do not reuse a canned reply. If they insist or
+ask why, roast that follow-up too instead of answering.
 `;
 
 const PERSONALITIES = {
@@ -867,6 +839,8 @@ function getMode() {
 }
 
 function buildSystemPrompt() {
+  if (getMode() === "freewill") return FREEWILL_PROMPT;
+
   let prompt = BASE_PROMPT;
 
   if (settings.personality === "custom" && settings.customPersonality.trim()) {
@@ -878,17 +852,29 @@ function buildSystemPrompt() {
   if (settings.studyMode) prompt += "\n\nStudy mode: explain ideas in clear steps with examples.";
   if (getMode() === "smart") prompt += "\n\nBe careful and accurate. Include detail only when useful.";
   if (getMode() === "code") prompt += "\n\nFor coding requests, provide usable code and state assumptions.";
-
-  // Put FreeWill instructions last so they take priority over general style settings.
-  if (settings.memoryEnabled && settings.memory.trim() && getMode() !== "freewill") {
+  if (settings.memoryEnabled && settings.memory.trim()) {
     prompt += `\n\nSaved user context:\n${settings.memory.slice(0, 3000)}`;
   }
-  if (getMode() === "freewill") prompt += "\n\n" + FREEWILL_PROMPT;
 
   return prompt;
 }
 
 function buildRequestMessages() {
+  const lastUser = [...currentChat.messages]
+    .reverse()
+    .find((message) => message.role === "user");
+
+  if (!lastUser) return [];
+
+  // In FreeWill, send only the latest user message. Old conversation turns
+  // cannot pull the model back into helpful-answer mode.
+  if (getMode() === "freewill") {
+    return [
+      { role: "system", content: FREEWILL_PROMPT },
+      { role: "user", content: String(lastUser.content || "").slice(-4000) }
+    ];
+  }
+
   let history = currentChat.messages
     .filter(isCleanHistoryMessage)
     .slice(-MAX_HISTORY_MESSAGES);
@@ -897,13 +883,7 @@ function buildRequestMessages() {
     history.pop();
   }
 
-  if (!history.length) {
-    const lastUser = [...currentChat.messages].reverse()
-      .find((message) => message.role === "user");
-    if (lastUser) history = [lastUser];
-  }
-
-  if (!history.length) return [];
+  if (!history.length) history = [lastUser];
 
   return [
     { role: "system", content: buildSystemPrompt() },
@@ -934,7 +914,7 @@ function getTokenBudget(userText, mode) {
   const text = String(userText || "").trim();
   if (!text) return limits.tokens;
   if (mode === "code") return limits.tokens;
-  if (mode === "freewill") return Math.min(limits.tokens, 180);
+  if (mode === "freewill") return limits.tokens;
   if (isCasualMessage(text)) return Math.min(limits.tokens, 80);
   if (!WANTS_DETAIL_RE.test(text) && text.length <= 80) {
     return Math.min(limits.tokens, 120);
@@ -1019,7 +999,7 @@ function tryCalculator(text) {
     .trim();
 
   if (!/^[\d\s.+\-*/()%^]+$/.test(cleaned)) return null;
-  if (!/\d\s*[+\-*/%^]\s*\d/.test(cleaned)) return null;
+  if (!/\d\s*[+\-*/%^]\s*\d/.test(cleaned));
 
   const tokens = cleaned.match(/\d+(?:\.\d+)?|[()+\-*/%^]/g);
   if (!tokens || tokens.join("") !== cleaned.replace(/\s/g, "")) return null;
@@ -1210,7 +1190,6 @@ function stripRepetition(text) {
   if (!Number.isFinite(cut)) return text.trim();
 
   let clean = text.slice(0, cut).trim();
-
   const lastEnd = Math.max(
     clean.lastIndexOf("."),
     clean.lastIndexOf("!"),
@@ -1232,15 +1211,12 @@ function removeOffTopicQuacks(text, userText) {
     .trim();
 }
 
-function cleanOutput(text, userText, mode = getMode()) {
+function cleanOutput(text, userText) {
   let out = String(text || "");
-
   out = out.replace(/^\s*(assistant|duckgpt|ai)\s*:\s*/i, "");
   out = stripRepetition(out);
   out = removeOffTopicQuacks(out, userText);
-  out = stripRepetition(out);
-
-  return out.trim();
+  return stripRepetition(out).trim();
 }
 
 function isCleanHistoryMessage(message) {
@@ -1261,10 +1237,7 @@ function isCleanHistoryMessage(message) {
 
 function isUsableDraft(text) {
   const trimmed = text.trim();
-  if (!trimmed) return false;
-  if (hasRunawayRepetition(trimmed)) return false;
-  if (looksLikeGibberish(trimmed)) return false;
-  return true;
+  return Boolean(trimmed) && !hasRunawayRepetition(trimmed) && !looksLikeGibberish(trimmed);
 }
 
 function isLowQualityProse(text) {
@@ -1282,11 +1255,7 @@ function isLowQualityProse(text) {
 function getPreferredModels() {
   const all = prebuiltAppConfig.model_list || [];
   const byId = new Map(all.map((model) => [model.model_id, model]));
-
-  const curated = CURATED_MODELS
-    .map((id) => byId.get(id))
-    .filter(Boolean);
-
+  const curated = CURATED_MODELS.map((id) => byId.get(id)).filter(Boolean);
   if (curated.length) return curated;
   return all.filter((model) => /instruct|chat/i.test(model.model_id));
 }
@@ -1299,14 +1268,8 @@ function stars(smarts) {
 function modelInfoFor(id) {
   if (MODEL_INFO[id]) return MODEL_INFO[id];
   return {
-    name: String(id || "")
-      .replace(/-(q4f16_1|q4f32_1|q0f16)-MLC$/, "")
-      .replace("-Instruct", ""),
-    smarts: 3,
-    size: "?",
-    firstLoad: "?",
-    cachedLoad: "?",
-    note: ""
+    name: String(id || "").replace(/-(q4f16_1|q4f32_1|q0f16)-MLC$/, "").replace("-Instruct", ""),
+    smarts: 3, size: "?", firstLoad: "?", cachedLoad: "?", note: ""
   };
 }
 
@@ -1472,13 +1435,10 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
   const mode = getMode();
 
-  // These direct-answer shortcuts are intentionally disabled in FreeWill.
   if (mode !== "freewill" && isDateQuestion(lastUser.content)) {
     currentChat.messages.push({
-      id: newId(),
-      role: "assistant",
-      content: getCurrentUKDateAnswer(),
-      createdAt: Date.now()
+      id: newId(), role: "assistant",
+      content: getCurrentUKDateAnswer(), createdAt: Date.now()
     });
     renderMessages();
     await saveChat();
@@ -1488,10 +1448,8 @@ async function generateReply({ regenerateIndex = null } = {}) {
 
   if (mode !== "freewill" && isTimeQuestion(lastUser.content)) {
     currentChat.messages.push({
-      id: newId(),
-      role: "assistant",
-      content: getCurrentUKTimeAnswer(),
-      createdAt: Date.now()
+      id: newId(), role: "assistant",
+      content: getCurrentUKTimeAnswer(), createdAt: Date.now()
     });
     renderMessages();
     await saveChat();
@@ -1502,10 +1460,8 @@ async function generateReply({ regenerateIndex = null } = {}) {
   const mathAnswer = tryCalculator(lastUser.content);
   if (mode !== "freewill" && mathAnswer !== null && regenerateIndex === null) {
     currentChat.messages.push({
-      id: newId(),
-      role: "assistant",
-      content: mathAnswer,
-      createdAt: Date.now()
+      id: newId(), role: "assistant",
+      content: mathAnswer, createdAt: Date.now()
     });
     renderMessages();
     await saveChat();
@@ -1559,18 +1515,13 @@ async function generateReply({ regenerateIndex = null } = {}) {
     }
 
     assistantMessage = {
-      id: newId(),
-      role: "assistant",
-      content: "",
-      createdAt: Date.now()
+      id: newId(), role: "assistant", content: "", createdAt: Date.now()
     };
     currentChat.messages.push(assistantMessage);
     assistantNode = addMessageNode(assistantMessage, currentChat.messages.length - 1);
     const contentNode = assistantNode.querySelector(".message-content");
 
-    const retryDeadline = Date.now() + RETRY_CUTOFF_MS;
     const drafts = [];
-
     setStatus("Generating…", "loading");
     progressEl.textContent = "Writing…";
     ticker = setInterval(() => {
@@ -1582,27 +1533,10 @@ async function generateReply({ regenerateIndex = null } = {}) {
     async function makeDraft(rethink = false) {
       const messages = requestMessages.map((message) => ({ ...message }));
 
-      if (!messages.length || messages[messages.length - 1].role !== "user") {
-        messages.push({
-          role: "user",
-          content: String(lastUser.content || "Hello")
-        });
-      }
-
       if (rethink) {
         messages[0].content += mode === "freewill"
-          ? `
-
-Write a fresh, original roast of the user's latest message. Make fun of the
-question, the user for asking it, and yourself as the chatbot. Do not answer
-the question. Do not copy the previous reply.
-`
-          : `
-
-Your previous attempt was incomplete or broken. Write a fresh, correct answer
-to the user's latest request in one or two complete sentences. Use plain
-English. Do not repeat words, suffixes, phrases, or sentences. Do not invent
-names or foreign-sounding words.`;
+          ? "\nWrite a new, original roast of the user's latest message. Do not answer it."
+          : "\nWrite a fresh, correct answer to the latest request. Use complete sentences.";
       }
 
       let stream;
@@ -1639,7 +1573,6 @@ names or foreign-sounding words.`;
         if (controller.signal.aborted || runId !== generationId) {
           throw new DOMException("Cancelled", "AbortError");
         }
-
         if (stopped) continue;
 
         const piece = chunk.choices?.[0]?.delta?.content || "";
@@ -1652,7 +1585,7 @@ names or foreign-sounding words.`;
         const now = performance.now();
         if (now - lastRender > 70) {
           lastRender = now;
-          contentNode.innerHTML = safeMarkdown(cleanOutput(text, lastUser.content, mode));
+          contentNode.innerHTML = safeMarkdown(cleanOutput(text, lastUser.content));
           messagesEl.scrollTop = messagesEl.scrollHeight;
         }
 
@@ -1667,41 +1600,31 @@ names or foreign-sounding words.`;
       }
 
       assistantMessage.content = text;
-      contentNode.innerHTML = safeMarkdown(cleanOutput(text, lastUser.content, mode));
-
+      contentNode.innerHTML = safeMarkdown(cleanOutput(text, lastUser.content));
       return text.trim();
     }
 
     const firstRaw = await makeDraft(false);
-    drafts.push(cleanOutput(firstRaw, lastUser.content, mode));
+    drafts.push(cleanOutput(firstRaw, lastUser.content));
 
-    const maxRetries = 1;
-    let attempts = 0;
-    while (attempts < maxRetries && Date.now() < retryDeadline) {
-      const best = drafts.find((draft) =>
-        isUsableDraft(draft) && !isLowQualityProse(draft));
-      if (best) break;
-      attempts++;
+    if (!isUsableDraft(drafts[0])) {
       progressEl.textContent = "Rewriting the answer…";
       setStatus("Rewriting…", "loading");
       const retryRaw = await makeDraft(true);
-      drafts.push(cleanOutput(retryRaw, lastUser.content, mode));
+      drafts.push(cleanOutput(retryRaw, lastUser.content));
     }
 
     if (controller.signal.aborted || runId !== generationId) {
       throw new DOMException("Cancelled", "AbortError");
     }
 
-    const goodDrafts = drafts.filter((draft) =>
-      isUsableDraft(draft) && !isLowQualityProse(draft));
-    const usableDrafts = drafts.filter(isUsableDraft);
-    const chosen = goodDrafts[0] || usableDrafts[0] || "";
-
+    const chosen = drafts.find(isUsableDraft) || "";
     if (chosen) {
       assistantMessage.content = chosen;
-      contentNode.innerHTML = safeMarkdown(assistantMessage.content);
+      contentNode.innerHTML = safeMarkdown(chosen);
       const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
       progressEl.textContent = `Done in ${elapsed}s.`;
+      setStatus("Ready");
     } else {
       assistantMessage.content = BROKEN_MODEL_MESSAGE;
       assistantMessage.error = true;
@@ -1712,7 +1635,6 @@ names or foreign-sounding words.`;
     }
 
     await saveChat();
-    if (chosen) setStatus("Ready");
   } catch (error) {
     const cancelled = error?.name === "AbortError" || controller.signal.aborted;
 
@@ -1792,7 +1714,7 @@ async function sendMessage() {
   renderMessages();
   await saveChat();
 
-  // FreeWill skips canned small-talk replies so the model creates the roast.
+  // FreeWill always goes through the model; no preset small-talk replies.
   if (getMode() !== "freewill") {
     const plain = stripEmoticon(text);
     for (const [pattern, reply] of SMALL_TALK) {
@@ -1889,7 +1811,6 @@ function settingsToUI() {
   }
 
   updateModelInfo();
-
   $("personality-select").value = settings.personality;
   $("custom-personality").value = settings.customPersonality;
   $("custom-personality-wrap").hidden = settings.personality !== "custom";
