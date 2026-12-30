@@ -472,7 +472,7 @@ header {
         accept="image/*,.txt,.md,.csv,.json,.pdf,text/plain,application/pdf" multiple>
       <textarea id="prompt" rows="1" maxlength="5000" aria-label="Message DuckGPT"
         placeholder="Message DuckGPT…"></textarea>
-      <label class="search-toggle" title="Search the web for this request">
+      <label class="search-toggle" title="Search Wikipedia without an API key">
         <input type="checkbox" id="search-toggle">
         Web
       </label>
@@ -548,18 +548,6 @@ header {
         <input type="color" id="accent-color" value="#facc15">
       </div>
       <div class="setting full">
-        <strong>Web search provider</strong>
-        <small>Search is off unless configured. Configure an endpoint that accepts a query and returns JSON with a <code>results</code> array containing <code>title</code>, <code>url</code>, <code>snippet</code>, and optional <code>publishedAt</code>.</small>
-      </div>
-      <div class="setting">
-        <label for="search-endpoint">Search endpoint URL</label>
-        <input id="search-endpoint" type="url" placeholder="https://your-search-proxy.example/search">
-      </div>
-      <div class="setting">
-        <label for="search-key">Search API key (optional)</label>
-        <input id="search-key" type="password" autocomplete="off" placeholder="Stored only in this browser">
-      </div>
-      <div class="setting full">
         <strong>Image understanding / OCR provider</strong>
         <small>WebLLM text models cannot inspect image pixels. Configure a compatible vision/OCR endpoint. It must accept JSON with <code>image</code> (data URL), <code>question</code>, and optional <code>ocr</code>, and return JSON with a <code>text</code> field. Use a trusted endpoint; its operator may receive your images.</small>
       </div>
@@ -617,7 +605,7 @@ import * as pdfjsLib from "https://esm.run/pdfjs-dist";
 
 const DB_NAME = "duckgpt-local";
 const DB_VERSION = 2;
-const MAX_HISTORY_MESSAGES = 6;
+const MAX_HISTORY_MESSAGES = 20;
 const MAX_FILE_CHARS = 20000;
 const MAX_INPUT_CHARS = 5000;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -756,8 +744,6 @@ function defaultSettings() {
     personality: "default",
     customPersonality: "",
     searchEnabled: false,
-    searchEndpoint: "",
-    searchKey: "",
     visionEndpoint: "",
     visionKey: "",
     memoryEnabled: false,
@@ -1086,35 +1072,52 @@ function buildSystemPrompt() {
 }
 
 function buildRequestMessages() {
-  const lastUser = [...(currentChat?.messages || [])]
-    .reverse()
-    .find((message) => message.role === "user");
+  const history = (currentChat?.messages || [])
+    .filter(isCleanHistoryMessage);
 
-  if (!lastUser) return [];
+  const lastUserIndex = history.map((message) => message.role).lastIndexOf("user");
+  if (lastUserIndex < 0) return [];
+
+  let recent = history.slice(
+    Math.max(0, lastUserIndex - (MAX_HISTORY_MESSAGES - 1)),
+    lastUserIndex + 1
+  );
+
+  while (recent.length && recent[0].role !== "user") recent.shift();
 
   if (getMode() === "freewill") {
+    const lastUser = [...recent].reverse().find((message) => message.role === "user");
     return [
       { role: "system", content: FREEWILL_PROMPT },
-      { role: "user", content: String(lastUser.content || "").slice(-4000) }
+      { role: "user", content: String(lastUser?.content || "").slice(-4000) }
     ];
   }
 
-  let history = (currentChat.messages || [])
-    .filter(isCleanHistoryMessage)
-    .slice(-MAX_HISTORY_MESSAGES);
-
-  while (history.length && history[history.length - 1].role !== "user") {
-    history.pop();
-  }
-  if (!history.length) history = [lastUser];
-
   return [
     { role: "system", content: buildSystemPrompt() },
-    ...history.map((message) => ({
+    ...recent.map((message) => ({
       role: message.role,
       content: String(message.content || "").slice(-4000)
     }))
   ];
+}
+
+function getExactRepeat(text) {
+  const input = String(text || "").trim();
+
+  const patterns = [
+    /^(?:say|repeat|copy|write|type)\s+(?:this\s+)?(?:word[\s-]*for[\s-]*word\s+)?["“'`](.+?)["”'`]$/is,
+    /^(?:say|repeat|copy|write|type)\s+(?:this\s+)?(?:word[\s-]*for[\s-]*word\s+)?(.+)$/is
+  ];
+
+  for (const pattern of patterns) {
+    const match = input.match(pattern);
+    if (match?.[1]) {
+      const requested = match[1].trim();
+      if (requested.length && requested.length <= MAX_INPUT_CHARS) return requested;
+    }
+  }
+  return null;
 }
 
 const CASUAL_RE = /^(?:hi+|hello+|hey+|yo+|sup|hiya|howdy|good\s+(?:morning|afternoon|evening|night)|ok(?:ay)?|k+|nice|cool|great|awesome|thanks?|thank\s+you|thx|ty|lol|lmao|haha+|hehe+|bruh|yeah|yes|no|nah|yep|nope|aw+|aww+)$/i;
@@ -1534,30 +1537,32 @@ function safeHttpUrl(value) {
   }
 }
 
-async function searchWeb(query, signal) {
-  const endpoint = safeHttpUrl(settings.searchEndpoint);
-  if (!endpoint) {
-    throw new Error("Configure a web-search endpoint in Settings before enabling Search the web.");
+async function searchWikipedia(query, signal) {
+  const url = new URL("https://en.wikipedia.org/w/api.php");
+  url.searchParams.set("action", "query");
+  url.searchParams.set("list", "search");
+  url.searchParams.set("srsearch", String(query || "").slice(0, 300));
+  url.searchParams.set("srlimit", "6");
+  url.searchParams.set("format", "json");
+  url.searchParams.set("origin", "*");
+
+  const response = await fetch(url, {
+    signal,
+    headers: { Accept: "application/json" }
+  });
+
+  if (!response.ok) {
+    throw new Error(`Wikipedia search returned ${response.status}.`);
   }
 
-  const url = new URL(endpoint);
-  url.searchParams.set("q", query.slice(0, 500));
-
-  const headers = { Accept: "application/json" };
-  if (settings.searchKey) headers.Authorization = `Bearer ${settings.searchKey}`;
-
-  const response = await fetch(url, { headers, signal });
-  if (!response.ok) throw new Error(`Search provider returned ${response.status}.`);
-
   const data = await response.json();
-  const results = Array.isArray(data.results) ? data.results : [];
 
-  return results.slice(0, 8).map((item) => ({
-    title: String(item.title || item.url || "Search result").slice(0, 300),
-    url: safeHttpUrl(item.url),
-    snippet: String(item.snippet || item.description || "").slice(0, 1200),
-    publishedAt: String(item.publishedAt || item.published_at || item.date || "").slice(0, 80)
-  })).filter((item) => item.url);
+  return (data.query?.search || []).map((item) => ({
+    title: item.title,
+    url: `https://en.wikipedia.org/wiki/${encodeURIComponent(item.title.replaceAll(" ", "_"))}`,
+    snippet: String(item.snippet || "").replace(/<[^>]*>/g, ""),
+    publishedAt: ""
+  }));
 }
 
 async function callVisionService({ imageData, question, ocr = false, signal }) {
@@ -1859,8 +1864,6 @@ function settingsToUI() {
   $("custom-personality").value = settings.customPersonality || "";
   $("custom-personality-wrap").hidden = settings.personality !== "custom";
   $("search-toggle").checked = Boolean(settings.searchEnabled);
-  $("search-endpoint").value = settings.searchEndpoint || "";
-  $("search-key").value = settings.searchKey || "";
   $("vision-endpoint").value = settings.visionEndpoint || "";
   $("vision-key").value = settings.visionKey || "";
   $("memory-enabled").checked = Boolean(settings.memoryEnabled);
@@ -1882,8 +1885,6 @@ function uiToSettings() {
   settings.personality = $("personality-select").value;
   settings.customPersonality = $("custom-personality").value.slice(0, 1500);
   settings.searchEnabled = $("search-toggle").checked;
-  settings.searchEndpoint = $("search-endpoint").value.trim();
-  settings.searchKey = $("search-key").value.trim();
   settings.visionEndpoint = $("vision-endpoint").value.trim();
   settings.visionKey = $("vision-key").value.trim();
   settings.memoryEnabled = $("memory-enabled").checked;
@@ -2019,7 +2020,8 @@ async function clearModelCache() {
     $("settings-progress").textContent = `Cache cleanup failed: ${error.message}`;
   }
 }
-  function latestAssistantMessage() {
+
+function latestAssistantMessage() {
   return [...(currentChat?.messages || [])].reverse()
     .find((message) => message.role === "assistant" && !message.error);
 }
@@ -2040,6 +2042,20 @@ async function generateReply({ regenerateIndex = null } = {}) {
   const mode = getMode();
   const imageData = lastUser.imageData || "";
   const startedAt = performance.now();
+
+  const exactText = getExactRepeat(lastUser.content);
+  if (!imageData && exactText !== null && mode !== "freewill") {
+    currentChat.messages.push({
+      id: newId(),
+      role: "assistant",
+      content: exactText,
+      createdAt: Date.now()
+    });
+    renderMessages();
+    await saveChat();
+    progressEl.textContent = "Repeated exactly.";
+    return;
+  }
 
   if (!imageData && mode !== "freewill" && isDateQuestion(lastUser.content)) {
     currentChat.messages.push({
@@ -2123,14 +2139,14 @@ async function generateReply({ regenerateIndex = null } = {}) {
     if (userIndex >= 0) requestMessages[userIndex].content += attachmentPrompt();
 
     if (settings.searchEnabled && mode !== "freewill") {
-      progressEl.textContent = "Searching the web…";
-      sources = await searchWeb(lastUser.content, controller.signal);
+      progressEl.textContent = "Searching Wikipedia…";
+      sources = await searchWikipedia(lastUser.content, controller.signal);
 
       if (sources.length) {
         requestMessages[0].content +=
-          "\n\nUse these web search results as context. Cite claims carefully and do not invent details:\n" +
+          "\n\nUse these Wikipedia results as context. Cite supplied URLs carefully and do not invent facts or publication dates:\n" +
           sources.map((item) =>
-            `${item.title}\n${item.url}\n${item.publishedAt ? `Published: ${item.publishedAt}\n` : ""}${item.snippet}`
+            `${item.title}\n${item.url}\n${item.snippet}`
           ).join("\n\n");
       }
     }
@@ -2416,12 +2432,9 @@ $("mode-select").addEventListener("change", async () => {
 $("search-toggle").addEventListener("change", async () => {
   settings.searchEnabled = $("search-toggle").checked;
   if (db) await putRecord("settings", { key: "main", value: settings });
-
-  if (settings.searchEnabled && !safeHttpUrl(settings.searchEndpoint)) {
-    showToast("Configure a search provider endpoint in Settings first.");
-  } else {
-    showToast(settings.searchEnabled ? "Web search enabled" : "Web search disabled");
-  }
+  showToast(settings.searchEnabled
+    ? "Wikipedia search enabled (no API key required)"
+    : "Web search disabled");
 });
 
 $("model-select").addEventListener("change", async () => {
