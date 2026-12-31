@@ -638,16 +638,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
         <small>Scanned PDF OCR also requires a configured vision/OCR endpoint. Ordinary text-based PDFs are extracted locally with PDF.js.</small>
       </div>
       <div class="setting full">
-        <strong>Image generation provider</strong>
-        <small>Connect an image-generation API you trust. It must accept POST JSON {prompt} and return JSON with image (an HTTPS URL or data URL) and optional text. DuckGPT cannot generate images locally through WebLLM alone.</small>
-      </div>
-      <div class="setting">
-        <label for="imagegen-endpoint">Image generation endpoint URL</label>
-        <input id="imagegen-endpoint" type="url" placeholder="https://your-image-proxy.example/generate">
-      </div>
-      <div class="setting">
-        <label for="imagegen-key">Image generation API key (optional)</label>
-        <input id="imagegen-key" type="password" autocomplete="off" placeholder="Stored only in this browser">
+        <strong>Built-in image generation</strong>
+        <small>Ready to use directly in chat—no endpoint or API key setup. Uses the Pollinations classic image service (Sana, up to 768 × 768), subject to provider availability and rate limits. Your image prompt is sent to that service; avoid including private information.</small>
       </div>
     </div>
     <div class="settings-actions">
@@ -1798,28 +1790,23 @@ async function callVisionService({ imageData, question, ocr = false, signal }) {
 }
 
 function isImageGenerationRequest(text) {
-  return /\b(generate|create|make|draw|design)\b.{0,45}\b(image|picture|illustration|artwork|poster|logo|wallpaper|thumbnail)\b/i.test(String(text || "")) ||
-    /\b(image|picture)\s+of\b/i.test(String(text || ""));
+  const value = String(text || "");
+  return /\b(generate|create|make|draw|design|paint|illustrate)\b.{0,70}\b(image|picture|illustration|artwork|poster|logo|wallpaper|thumbnail)\b/i.test(value) ||
+    /\b(image|picture|illustration|artwork)\s+of\b/i.test(value) ||
+    /\b(?:draw|paint|illustrate)\s+(?:me\s+)?(?:a|an|the)\s+\w+/i.test(value);
 }
 
 async function callImageGeneration({ prompt, signal }) {
-  const endpoint = safeHttpUrl(settings.imageGenEndpoint);
-  if (!endpoint) {
-    throw new Error("Image generation is not connected yet. Add a compatible image-generation endpoint in Settings.");
-  }
-  const headers = { "Content-Type": "application/json", Accept: "application/json" };
-  if (settings.imageGenKey) headers.Authorization = `Bearer ${settings.imageGenKey}`;
-  const response = await fetch(endpoint, {
-    method: "POST", headers, signal,
-    body: JSON.stringify({ prompt: String(prompt || "").slice(0, 4000) })
-  });
-  if (!response.ok) throw new Error(`Image provider returned ${response.status}.`);
-  const data = await response.json();
-  const image = typeof data.image === "string" ? data.image : "";
-  if (!image || !(image.startsWith("data:image/") || safeHttpUrl(image))) {
-    throw new Error("Image endpoint must return JSON with image as an HTTPS URL or image data URL.");
-  }
-  return { image, text: typeof data.text === "string" ? data.text.slice(0, 1000) : "Generated image" };
+  // No-key classic image endpoint; image generation itself is hosted remotely.
+  const cleanPrompt = String(prompt || "").trim().slice(0, 1200);
+  if (!cleanPrompt) throw new Error("Describe the image you want to create.");
+  if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+
+  const url = new URL("https://image.pollinations.ai/prompt/" + encodeURIComponent(cleanPrompt));
+  url.searchParams.set("width", "768");
+  url.searchParams.set("height", "768");
+  url.searchParams.set("model", "sana");
+  return { image: url.href, text: "Generated with the built-in image service." };
 }
 
 function readAsDataURL(file) {
@@ -2099,8 +2086,6 @@ function settingsToUI() {
   $("search-toggle").checked = Boolean(settings.searchEnabled);
   $("vision-endpoint").value = settings.visionEndpoint || "";
   $("vision-key").value = settings.visionKey || "";
-  $("imagegen-endpoint").value = settings.imageGenEndpoint || "";
-  $("imagegen-key").value = settings.imageGenKey || "";
   $("memory-enabled").checked = Boolean(settings.memoryEnabled);
   $("memory-input").value = settings.memory || "";
   $("study-mode").checked = Boolean(settings.studyMode);
@@ -2122,8 +2107,6 @@ function uiToSettings() {
   settings.searchEnabled = $("search-toggle").checked;
   settings.visionEndpoint = $("vision-endpoint").value.trim();
   settings.visionKey = $("vision-key").value.trim();
-  settings.imageGenEndpoint = $("imagegen-endpoint").value.trim();
-  settings.imageGenKey = $("imagegen-key").value.trim();
   settings.memoryEnabled = $("memory-enabled").checked;
   settings.memory = $("memory-input").value.slice(0, 3000);
   settings.studyMode = $("study-mode").checked;
@@ -2275,9 +2258,20 @@ function isCodingRequest(text) {
 }
 
 function isWeatherQuestion(text) {
-  return /\b(weather|temperature|forecast|raining|rain|sunny|wind|snow|conditions outside)\b/i.test(
-    String(text || "")
-  );
+  const value = String(text || "").toLowerCase().replace(/[’]/g, "'");
+  const weatherWord = /\b(weather|wether|wheather|wather|waether|weathr)\b/.test(value);
+  const asksNow = /\b(today|tonight|now|currently|outside|forecast|this morning|this afternoon|this evening|tomorrow|temperature|rain|raining|sunny|cloudy|wind|snow|conditions)\b/.test(value);
+  const asksWeatherDirectly = /\b(?:what(?:'s| is) the weather|how(?:'s| is) the weather|weather like|weather forecast)\b/.test(value);
+  return (weatherWord && (asksNow || asksWeatherDirectly)) ||
+    /\b(?:will it rain|is it raining|is it sunny|is it windy|is it snowing)\b/.test(value);
+}
+
+function formatWeatherAnswer(current) {
+  return `Current weather for ${settings.weatherLabel || "London"}: **${weatherDescription(current.weather_code)}**, ${current.temperature_2m}°C (feels like ${current.apparent_temperature}°C).
+
+Humidity: ${current.relative_humidity_2m}% · Wind: ${current.wind_speed_10m} km/h · Precipitation: ${current.precipitation} mm.
+
+Updated: ${current.time} (local time).`;
 }
 
 async function generateReply({ regenerateIndex = null } = {}) {
@@ -2353,6 +2347,24 @@ async function generateReply({ regenerateIndex = null } = {}) {
   setStatus("Preparing…", "loading");
 
   try {
+    if (!imageData && mode !== "freewill" && isWeatherQuestion(lastUser.content)) {
+      progressEl.textContent = "Getting live weather…";
+      const current = await getUKWeather(controller.signal);
+      if (controller.signal.aborted || runId !== generationId) {
+        throw new DOMException("Cancelled", "AbortError");
+      }
+      assistantMessage = {
+        id: newId(), role: "assistant",
+        content: formatWeatherAnswer(current), createdAt: Date.now()
+      };
+      currentChat.messages.push(assistantMessage);
+      renderMessages();
+      await saveChat();
+      progressEl.textContent = "Live weather updated.";
+      setStatus("Ready");
+      return;
+    }
+
     if (!imageData && mode !== "freewill" && isImageGenerationRequest(lastUser.content)) {
       progressEl.textContent = "Creating image…";
       const generated = await callImageGeneration({ prompt: lastUser.content, signal: controller.signal });
@@ -2408,7 +2420,7 @@ async function generateReply({ regenerateIndex = null } = {}) {
     const wantsSearch = /\b(latest|current|today|news|recent|source|sources|cite|citation)\b/i
       .test(lastUser.content);
 
-    if (settings.searchEnabled && wantsSearch && mode !== "freewill" && !codingRequest) {
+    if (settings.searchEnabled && wantsSearch && mode !== "freewill" && !codingRequest && !isWeatherQuestion(lastUser.content)) {
       progressEl.textContent = "Searching Wikipedia…";
       try {
         sources = await searchWikipedia(lastUser.content, controller.signal);
