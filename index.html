@@ -215,11 +215,35 @@ header {
 .message-tools button { padding: 5px 9px; font-size: 12px; }
 .message-image {
   display: block;
-  max-width: min(100%, 520px);
-  max-height: 420px;
-  margin-top: 10px;
-  border-radius: 10px;
+  max-width: min(100%, 680px);
+  max-height: min(72vh, 680px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #0b111a;
 }
+.image-download-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 9px;
+}
+.image-download-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border: 1px solid #52617a;
+  border-radius: 9px;
+  background: #202b3b;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+}
+.image-download-button:hover { border-color: var(--accent); background: #29374b; }
 .sources {
   margin-top: 12px;
   padding-top: 9px;
@@ -639,7 +663,16 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
       </div>
       <div class="setting full">
         <strong>Local image generation</strong>
-        <small>Image generation uses DreamLite Mobile in your browser with WebGPU. Images are generated on your device: no provider watermark and no hosted cooldown. The first use downloads about 3.6 GB and caches the model. DuckGPT uses a fast 512 × 512, 4-step preset; actual speed depends on your Chromebook GPU and memory, so 10–20 seconds cannot be guaranteed. Requires a compatible WebGPU browser. DreamLite Mobile is licensed CC BY-NC 4.0 (non-commercial use). Switching back to chat may unload the image model to free GPU memory.</small>
+        <small>DreamLite Mobile runs locally with WebGPU. Its recommended distilled setting is 4 steps at 1024 × 1024. The first use downloads about 3.6 GB and caches the model. Generation speed depends on your device. The image model is released under CC BY-NC 4.0 (non-commercial use). DuckGPT automatically releases it after an idle period to reduce GPU memory use.</small>
+      </div>
+      <div class="setting full">
+        <label for="image-quality-select">Image quality / performance</label>
+        <select id="image-quality-select">
+          <option value="fast">Fast — 512 × 512</option>
+          <option value="balanced">Balanced — 768 × 768</option>
+          <option value="high">High quality — 1024 × 1024</option>
+        </select>
+        <small>Balanced is the default. Fast uses less memory; High quality uses the model's published 1024 × 1024 size and needs more GPU memory.</small>
       </div>
     </div>
     <div class="settings-actions">
@@ -678,8 +711,6 @@ body { font-family: system-ui; padding: 2rem; color: #222; }
 <script type="module">
 import { CreateMLCEngine, prebuiltAppConfig } from
   "https://esm.run/@mlc-ai/web-llm";
-import { DiffusionPipeline, DreamLiteMobilePipeline, Generator } from
-  "https://cdn.jsdelivr.net/npm/@huggingface/diffusers@0.0.1-preview.1";
 import { marked } from "https://esm.run/marked";
 import DOMPurify from "https://esm.run/dompurify";
 import * as pdfjsLib from "https://esm.run/pdfjs-dist";
@@ -826,10 +857,17 @@ let currentChat = null;
 let engine = null;
 let engineModel = null;
 let imagePipeline = null;
+let diffusersModulePromise = null;
 const IMAGE_MODEL_ID = "carlofkl/DreamLite-mobile";
-const IMAGE_WIDTH = 512;
-const IMAGE_HEIGHT = 512;
+const IMAGE_PRESETS = {
+  fast: { width: 512, height: 512, label: "Fast 512 × 512" },
+  balanced: { width: 768, height: 768, label: "Balanced 768 × 768" },
+  high: { width: 1024, height: 1024, label: "High quality 1024 × 1024" }
+};
+// DreamLite Mobile is distilled for a small four-step sampling schedule.
 const IMAGE_STEPS = 4;
+const IMAGE_PIPELINE_IDLE_MS = 90_000;
+let imagePipelineIdleTimer = null;
 let generationController = null;
 let generationId = 0;
 let busy = false;
@@ -847,6 +885,7 @@ function defaultSettings() {
     visionKey: "",
     imageGenEndpoint: "",
     imageGenKey: "",
+    imageQuality: "balanced",
     memoryEnabled: false,
     memory: "",
     studyMode: false,
@@ -1033,6 +1072,28 @@ function safeMarkdown(text) {
   });
 }
 
+function downloadImageData(dataUrl, preferredName = "DuckGPT-image") {
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
+    showToast("This image cannot be downloaded from the saved message.");
+    return;
+  }
+  const mime = dataUrl.slice(5, dataUrl.indexOf(";")) || "image/png";
+  const extension = mime === "image/jpeg" ? "jpg" : (mime.split("/")[1] || "png").replace("svg+xml", "svg");
+  const baseName = String(preferredName || "DuckGPT-image")
+    .replace(/\.[^.]+$/, "")
+    .replace(/[^a-z0-9_-]+/gi, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 70) || "DuckGPT-image";
+  const link = document.createElement("a");
+  link.href = dataUrl;
+  link.download = `${baseName}.${extension}`;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  showToast("Image download started");
+}
+
 function addMessageNode(message, index) {
   const node = document.createElement("article");
   node.className = `message ${message.role === "user" ? "user" : "assistant"}`;
@@ -1048,7 +1109,19 @@ function addMessageNode(message, index) {
     image.className = "message-image";
     image.src = message.imageData;
     image.alt = message.imageName || "Attached image";
+    image.loading = "lazy";
+    image.decoding = "async";
     node.append(image);
+
+    const imageTools = document.createElement("div");
+    imageTools.className = "image-download-tools";
+    const download = document.createElement("button");
+    download.type = "button";
+    download.className = "image-download-button";
+    download.textContent = "⇩ Download image";
+    download.addEventListener("click", () => downloadImageData(message.imageData, message.imageName));
+    imageTools.append(download);
+    node.append(imageTools);
   }
 
   if (message.sources?.length) {
@@ -1640,14 +1713,38 @@ function populateModelOptions() {
   updateModelInfo();
 }
 
-async function disposeImagePipeline() {
+function clearImagePipelineIdleTimer() {
+  if (imagePipelineIdleTimer) clearTimeout(imagePipelineIdleTimer);
+  imagePipelineIdleTimer = null;
+}
+
+function scheduleImagePipelineDisposal(delay = IMAGE_PIPELINE_IDLE_MS) {
+  clearImagePipelineIdleTimer();
   if (!imagePipeline) return;
+  imagePipelineIdleTimer = setTimeout(async () => {
+    imagePipelineIdleTimer = null;
+    // Never dispose a pipeline while an inference call is still running.
+    if (busy) {
+      scheduleImagePipelineDisposal(20_000);
+      return;
+    }
+    await disposeImagePipeline();
+    if (document.visibilityState === "visible") {
+      progressEl.textContent = "Image model released to free GPU memory.";
+    }
+  }, delay);
+}
+
+async function disposeImagePipeline() {
+  clearImagePipelineIdleTimer();
+  const pipeline = imagePipeline;
+  imagePipeline = null;
+  if (!pipeline) return;
   try {
-    await imagePipeline.dispose();
+    await pipeline.dispose();
   } catch (error) {
     console.warn("Could not fully release the image model:", error);
   }
-  imagePipeline = null;
 }
 
 async function loadModel(modelId = settings.model) {
@@ -1816,10 +1913,49 @@ function isImageGenerationRequest(text) {
     /\b(?:draw|paint|illustrate)\s+(?:me\s+)?(?:a|an|the)\s+\w+/i.test(value);
 }
 
+async function getDiffusersModule() {
+  if (!diffusersModulePromise) {
+    diffusersModulePromise = import(
+      "https://cdn.jsdelivr.net/npm/@huggingface/diffusers@0.0.1-preview.1"
+    ).catch((error) => {
+      diffusersModulePromise = null;
+      throw new Error(`Could not load the local image engine: ${error.message || error}`);
+    });
+  }
+  return diffusersModulePromise;
+}
+
+async function optimizeGeneratedImageBlob(blob) {
+  if (!(blob instanceof Blob) || typeof createImageBitmap !== "function") return blob;
+  let bitmap;
+  let canvas;
+  try {
+    bitmap = await createImageBitmap(blob);
+    canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) return blob;
+    context.drawImage(bitmap, 0, 0);
+    const optimized = await new Promise((resolve) => {
+      canvas.toBlob(resolve, "image/webp", 0.92);
+    });
+    return optimized && optimized.size < blob.size ? optimized : blob;
+  } catch (error) {
+    console.warn("Image compression skipped:", error);
+    return blob;
+  } finally {
+    bitmap?.close?.();
+    if (canvas) { canvas.width = 1; canvas.height = 1; }
+  }
+}
+
 async function callImageGeneration({ prompt, signal }) {
+  clearImagePipelineIdleTimer();
   const userPrompt = String(prompt || "").trim().slice(0, 1050);
+  const qualitySuffix = "clear focal subject, intentional composition, coherent perspective, accurate proportions, carefully rendered textures, balanced lighting, crisp detail";
   const cleanPrompt = userPrompt
-    ? `${userPrompt}. No watermark, no signature, no logo, no added text unless requested.`
+    ? `${userPrompt}. ${qualitySuffix}. No watermark, no signature, no logo, no added text unless requested.`
     : "";
   if (!cleanPrompt) throw new Error("Describe the image you want to create.");
   if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
@@ -1827,8 +1963,7 @@ async function callImageGeneration({ prompt, signal }) {
     throw new Error("Local image generation needs WebGPU. Try a recent Chrome or Edge browser on a compatible device.");
   }
 
-  // Both the chat model and image model use WebGPU. Unload the chat model
-  // first to reduce GPU-memory pressure; it will reload when the next chat runs.
+  // Avoid running text and image models side-by-side on the same WebGPU device.
   if (engine) {
     try {
       await engine.unload();
@@ -1840,57 +1975,91 @@ async function callImageGeneration({ prompt, signal }) {
     $("model-tag").textContent = "";
   }
 
-  if (!imagePipeline) {
-    progressEl.textContent = "Checking local image model support…";
-    const availability = await DiffusionPipeline.checkAvailability(IMAGE_MODEL_ID);
-    if (!availability.ok) {
-      throw new Error(availability.reason || "This device cannot run the local image model.");
-    }
+  let preset = IMAGE_PRESETS[settings.imageQuality] || IMAGE_PRESETS.balanced;
+  const reportedMemoryGB = Number(navigator.deviceMemory) || 0;
+  const isChromeOS = /\bCrOS\b/i.test(navigator.userAgent || "");
+  const lowMemoryDevice = reportedMemoryGB > 0
+    ? reportedMemoryGB <= 4
+    : (isChromeOS && Number(navigator.hardwareConcurrency || 0) <= 4);
 
-    // ChromeOS devices often have shared or limited GPU memory. The browser
-    // does not expose VRAM, so use CPU-backed weight storage on low-memory
-    // devices and let Diffusers.js move each required component to WebGPU.
-    const reportedMemoryGB = Number(navigator.deviceMemory);
-    const isChromeOS = /\bCrOS\b/i.test(navigator.userAgent || "");
-    const lowMemoryDevice = Number.isFinite(reportedMemoryGB) && reportedMemoryGB > 0
-      ? reportedMemoryGB <= 4
-      : isChromeOS;
-
-    progressEl.textContent = "Downloading/loading DreamLite Mobile (about 3.6 GB on first use)…";
-    imagePipeline = await DreamLiteMobilePipeline.from_pretrained(
-      IMAGE_MODEL_ID,
-      lowMemoryDevice ? { device_map: "cpu" } : {}
-    );
-
-    if (lowMemoryDevice && typeof imagePipeline.enable_model_cpu_offload === "function") {
-      progressEl.textContent = "Enabling Chromebook memory-saving mode…";
-      await imagePipeline.enable_model_cpu_offload();
-    }
+  // A 4 GB-or-lower device uses the balanced ceiling unless Fast was chosen.
+  // This avoids the biggest activation footprint on low-memory Chromebooks.
+  let memoryNote = "";
+  if (lowMemoryDevice && preset.width > 768) {
+    preset = IMAGE_PRESETS.balanced;
+    memoryNote = " Low-memory device detected; using Balanced size to reduce crashes.";
   }
 
-  if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+  try {
+    // Import Diffusers.js only on the first image request. Normal chat startup
+    // no longer downloads/parses the image-generation library.
+    const { DiffusionPipeline, DreamLiteMobilePipeline, Generator } = await getDiffusersModule();
+    if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 
-  progressEl.textContent = `Generating a ${IMAGE_WIDTH} × ${IMAGE_HEIGHT} image locally (4 fast steps)…`;
-  const seed = Math.floor(Math.random() * 0xFFFFFFFF);
-  const { images } = await imagePipeline({
-    prompt: cleanPrompt,
-    width: IMAGE_WIDTH,
-    height: IMAGE_HEIGHT,
-    num_inference_steps: IMAGE_STEPS,
-    generator: new Generator().manual_seed(seed),
-    signal
-  });
+    if (!imagePipeline) {
+      progressEl.textContent = "Checking local image model support…";
+      const availability = await DiffusionPipeline.checkAvailability(IMAGE_MODEL_ID);
+      if (!availability.ok) {
+        throw new Error(availability.reason || "This device cannot run the local image model.");
+      }
 
-  if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
-  if (!images?.[0]) throw new Error("The local image model did not return an image.");
+      progressEl.textContent = "Loading DreamLite Mobile (first use downloads about 3.6 GB)…";
+      // CPU device mapping reduces the initial WebGPU allocation on devices
+      // with 4 GB or less; inference still uses WebGPU kernels.
+      let loadedPipeline = null;
+      try {
+        loadedPipeline = await DreamLiteMobilePipeline.from_pretrained(
+          IMAGE_MODEL_ID,
+          lowMemoryDevice ? { device_map: "cpu" } : {}
+        );
+        if (lowMemoryDevice && typeof loadedPipeline.enable_model_cpu_offload === "function") {
+          progressEl.textContent = "Enabling low-memory mode…";
+          await loadedPipeline.enable_model_cpu_offload();
+        }
+        imagePipeline = loadedPipeline;
+      } catch (loadError) {
+        try { await loadedPipeline?.dispose?.(); } catch {}
+        imagePipeline = null;
+        throw loadError;
+      }
+    }
 
-  // Save a data URL in IndexedDB so the generated image survives page reloads.
-  const imageBlob = await images[0].toBlob();
-  const imageData = await readAsDataURL(imageBlob);
-  return {
-    image: imageData,
-    text: "Generated locally by DuckGPT. No image API or hosted watermark was used."
-  };
+    if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+    progressEl.textContent = `Generating ${preset.label} in 4 steps…${memoryNote}`;
+
+    const seed = Math.floor(Math.random() * 0xFFFFFFFF);
+    // DreamLite Mobile's published browser example uses the pipeline defaults
+    // (1024 × 1024) and four steps. Explicit dimensions here provide the UI presets.
+    const { images } = await imagePipeline({
+      prompt: cleanPrompt,
+      width: preset.width,
+      height: preset.height,
+      num_inference_steps: IMAGE_STEPS,
+      generator: new Generator().manual_seed(seed)
+    });
+
+    if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+    if (!images?.[0]) throw new Error("The local image model did not return an image.");
+
+    const rawBlob = await images[0].toBlob();
+    const optimizedBlob = await optimizeGeneratedImageBlob(rawBlob);
+    const imageData = await readAsDataURL(optimizedBlob);
+    scheduleImagePipelineDisposal();
+
+    return {
+      image: imageData,
+      text: `Generated locally with DreamLite Mobile (${preset.label}, ${IMAGE_STEPS} steps). Use the Download image button to save it.`
+    };
+  } catch (error) {
+    await disposeImagePipeline();
+    if (error?.name === "AbortError" || signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+
+    const message = String(error?.message || error || "Unknown image generation error");
+    if (/out of memory|device lost|device was lost|gpu.*lost|webgpu.*lost|allocation failed/i.test(message)) {
+      throw new Error("The browser GPU ran out of memory or reset. DuckGPT released the image model. Choose Fast or Balanced in Settings, close other GPU-heavy tabs, then try again.");
+    }
+    throw error;
+  }
 }
 
 function readAsDataURL(file) {
@@ -2169,6 +2338,7 @@ function settingsToUI() {
   $("search-toggle").checked = Boolean(settings.searchEnabled);
   $("vision-endpoint").value = settings.visionEndpoint || "";
   $("vision-key").value = settings.visionKey || "";
+  $("image-quality-select").value = settings.imageQuality || "balanced";
   $("memory-enabled").checked = Boolean(settings.memoryEnabled);
   $("memory-input").value = settings.memory || "";
   $("study-mode").checked = Boolean(settings.studyMode);
@@ -2190,6 +2360,7 @@ function uiToSettings() {
   settings.searchEnabled = $("search-toggle").checked;
   settings.visionEndpoint = $("vision-endpoint").value.trim();
   settings.visionKey = $("vision-key").value.trim();
+  settings.imageQuality = $("image-quality-select").value;
   settings.memoryEnabled = $("memory-enabled").checked;
   settings.memory = $("memory-input").value.slice(0, 3000);
   settings.studyMode = $("study-mode").checked;
@@ -2203,6 +2374,7 @@ function uiToSettings() {
 async function loadSettings() {
   const record = await getRecord("settings", "main");
   settings = { ...defaultSettings(), ...(record?.value || {}) };
+  if (!IMAGE_PRESETS[settings.imageQuality]) settings.imageQuality = "balanced";
 
   const available = [...$("model-select").options].map((option) => option.value).filter(Boolean);
   if (!available.includes(settings.model)) settings.model = chooseDefaultModel();
@@ -2892,6 +3064,17 @@ $("temperature").addEventListener("change", async () => {
 if ("speechSynthesis" in window) {
   speechSynthesis.addEventListener?.("voiceschanged", populateVoices);
 }
+
+// Release cached image-model GPU allocations sooner when the tab is hidden.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && imagePipeline && !busy) {
+    scheduleImagePipelineDisposal(20_000);
+  }
+});
+window.addEventListener("pagehide", () => {
+  clearImagePipelineIdleTimer();
+  try { imagePipeline?.dispose?.(); } catch {}
+});
 
 promptBox.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
