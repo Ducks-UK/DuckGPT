@@ -638,8 +638,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
         <small>Scanned PDF OCR also requires a configured vision/OCR endpoint. Ordinary text-based PDFs are extracted locally with PDF.js.</small>
       </div>
       <div class="setting full">
-        <strong>Built-in image generation</strong>
-        <small>Ready to use directly in chat—no endpoint or API key setup. Uses the Pollinations classic image service (Sana, up to 768 × 768), subject to provider availability and rate limits. Your image prompt is sent to that service; avoid including private information.</small>
+        <strong>Local image generation</strong>
+        <small>Image generation uses DreamLite Mobile in your browser with WebGPU. Images are generated on your device: no provider watermark and no hosted cooldown. The first use downloads about 3.6 GB and caches the model. DuckGPT uses a fast 512 × 512, 4-step preset; actual speed depends on your Chromebook GPU and memory, so 10–20 seconds cannot be guaranteed. Requires a compatible WebGPU browser. DreamLite Mobile is licensed CC BY-NC 4.0 (non-commercial use). Switching back to chat may unload the image model to free GPU memory.</small>
       </div>
     </div>
     <div class="settings-actions">
@@ -678,6 +678,8 @@ body { font-family: system-ui; padding: 2rem; color: #222; }
 <script type="module">
 import { CreateMLCEngine, prebuiltAppConfig } from
   "https://esm.run/@mlc-ai/web-llm";
+import { DiffusionPipeline, DreamLiteMobilePipeline, Generator } from
+  "https://cdn.jsdelivr.net/npm/@huggingface/diffusers@0.0.1-preview.1";
 import { marked } from "https://esm.run/marked";
 import DOMPurify from "https://esm.run/dompurify";
 import * as pdfjsLib from "https://esm.run/pdfjs-dist";
@@ -823,6 +825,11 @@ let currentChatId = null;
 let currentChat = null;
 let engine = null;
 let engineModel = null;
+let imagePipeline = null;
+const IMAGE_MODEL_ID = "carlofkl/DreamLite-mobile";
+const IMAGE_WIDTH = 512;
+const IMAGE_HEIGHT = 512;
+const IMAGE_STEPS = 4;
 let generationController = null;
 let generationId = 0;
 let busy = false;
@@ -1543,7 +1550,6 @@ function isUsableDraft(text) {
   if (getMode() === "code") return true;
   return !hasRunawayRepetition(trimmed) && !looksLikeGibberish(trimmed);
 }
-
 function isLowQualityProse(text) {
   const trimmed = text.trim();
   if (!trimmed) return true;
@@ -1634,9 +1640,23 @@ function populateModelOptions() {
   updateModelInfo();
 }
 
+async function disposeImagePipeline() {
+  if (!imagePipeline) return;
+  try {
+    await imagePipeline.dispose();
+  } catch (error) {
+    console.warn("Could not fully release the image model:", error);
+  }
+  imagePipeline = null;
+}
+
 async function loadModel(modelId = settings.model) {
   if (!modelId) throw new Error("No supported model is available.");
   if (engine && engineModel === modelId) return engine;
+
+  // The text and image models both use WebGPU. Release image-model memory
+  // before loading the chat model so devices with limited GPU memory can cope.
+  await disposeImagePipeline();
 
   if (engine) {
     try { await engine.unload(); } catch {}
@@ -1797,16 +1817,80 @@ function isImageGenerationRequest(text) {
 }
 
 async function callImageGeneration({ prompt, signal }) {
-  // No-key classic image endpoint; image generation itself is hosted remotely.
-  const cleanPrompt = String(prompt || "").trim().slice(0, 1200);
+  const userPrompt = String(prompt || "").trim().slice(0, 1050);
+  const cleanPrompt = userPrompt
+    ? `${userPrompt}. No watermark, no signature, no logo, no added text unless requested.`
+    : "";
   if (!cleanPrompt) throw new Error("Describe the image you want to create.");
   if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+  if (!navigator.gpu) {
+    throw new Error("Local image generation needs WebGPU. Try a recent Chrome or Edge browser on a compatible device.");
+  }
 
-  const url = new URL("https://image.pollinations.ai/prompt/" + encodeURIComponent(cleanPrompt));
-  url.searchParams.set("width", "768");
-  url.searchParams.set("height", "768");
-  url.searchParams.set("model", "sana");
-  return { image: url.href, text: "Generated with the built-in image service." };
+  // Both the chat model and image model use WebGPU. Unload the chat model
+  // first to reduce GPU-memory pressure; it will reload when the next chat runs.
+  if (engine) {
+    try {
+      await engine.unload();
+    } catch (error) {
+      console.warn("Could not fully unload the chat model:", error);
+    }
+    engine = null;
+    engineModel = null;
+    $("model-tag").textContent = "";
+  }
+
+  if (!imagePipeline) {
+    progressEl.textContent = "Checking local image model support…";
+    const availability = await DiffusionPipeline.checkAvailability(IMAGE_MODEL_ID);
+    if (!availability.ok) {
+      throw new Error(availability.reason || "This device cannot run the local image model.");
+    }
+
+    // ChromeOS devices often have shared or limited GPU memory. The browser
+    // does not expose VRAM, so use CPU-backed weight storage on low-memory
+    // devices and let Diffusers.js move each required component to WebGPU.
+    const reportedMemoryGB = Number(navigator.deviceMemory);
+    const isChromeOS = /\bCrOS\b/i.test(navigator.userAgent || "");
+    const lowMemoryDevice = Number.isFinite(reportedMemoryGB) && reportedMemoryGB > 0
+      ? reportedMemoryGB <= 4
+      : isChromeOS;
+
+    progressEl.textContent = "Downloading/loading DreamLite Mobile (about 3.6 GB on first use)…";
+    imagePipeline = await DreamLiteMobilePipeline.from_pretrained(
+      IMAGE_MODEL_ID,
+      lowMemoryDevice ? { device_map: "cpu" } : {}
+    );
+
+    if (lowMemoryDevice && typeof imagePipeline.enable_model_cpu_offload === "function") {
+      progressEl.textContent = "Enabling Chromebook memory-saving mode…";
+      await imagePipeline.enable_model_cpu_offload();
+    }
+  }
+
+  if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+
+  progressEl.textContent = `Generating a ${IMAGE_WIDTH} × ${IMAGE_HEIGHT} image locally (4 fast steps)…`;
+  const seed = Math.floor(Math.random() * 0xFFFFFFFF);
+  const { images } = await imagePipeline({
+    prompt: cleanPrompt,
+    width: IMAGE_WIDTH,
+    height: IMAGE_HEIGHT,
+    num_inference_steps: IMAGE_STEPS,
+    generator: new Generator().manual_seed(seed),
+    signal
+  });
+
+  if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+  if (!images?.[0]) throw new Error("The local image model did not return an image.");
+
+  // Save a data URL in IndexedDB so the generated image survives page reloads.
+  const imageBlob = await images[0].toBlob();
+  const imageData = await readAsDataURL(imageBlob);
+  return {
+    image: imageData,
+    text: "Generated locally by DuckGPT. No image API or hosted watermark was used."
+  };
 }
 
 function readAsDataURL(file) {
@@ -1872,7 +1956,6 @@ async function readPdf(file, signal) {
 
   return text.slice(0, MAX_FILE_CHARS);
 }
-
 async function readFile(file) {
   if (file.size > 15 * 1024 * 1024) {
     throw new Error(`${file.name} exceeds the 15 MB limit.`);
@@ -2273,7 +2356,6 @@ Humidity: ${current.relative_humidity_2m}% · Wind: ${current.wind_speed_10m} km
 
 Updated: ${current.time} (local time).`;
 }
-
 async function generateReply({ regenerateIndex = null } = {}) {
   if (busy || !currentChat) return;
 
@@ -2672,7 +2754,6 @@ function stopGeneration() {
 async function regenerateResponse(index) {
   if (!busy) await generateReply({ regenerateIndex: index });
 }
-
 function exportCurrentChat(format = "txt") {
   if (!currentChat) {
     showToast("No conversation to export.");
